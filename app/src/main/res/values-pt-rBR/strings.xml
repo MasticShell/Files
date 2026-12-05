@@ -9,7 +9,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="ImpliedQuantity">
 
-    <string name="app_name">Material Files</string>
+    <string name="app_name">Arquivos</string>
 
     <string name="close">Fechar</string>
     <string name="copy">Copiar</string>
@@ -703,7 +703,6 @@
     <string name="about_licenses_title">Licenças</string>
     <string name="about_privacy_policy_title">Política de privacidade</string>
     <string name="about_author_title">Autor</string>
-    <string name="about_author_name_title">Hai Zhang</string>
     <string name="about_author_github_title">Seguir no GitHub</string>
     <string name="about_author_twitter_title">Seguir no Twitter</string>
 </resources>

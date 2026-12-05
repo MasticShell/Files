@@ -9,7 +9,7 @@
     xmlns:tools="http://schemas.android.com/tools"
     tools:ignore="ImpliedQuantity,MissingQuantity">
 
-    <string name="app_name">Material Files</string>
+    <string name="app_name">Fichiers</string>
 
     <string name="close">Fermer</string>
     <string name="copy">Copier</string>
@@ -650,7 +650,10 @@
     <string name="settings_locale_title">Langage </string>
     <string name="settings_theme_color_title">Couleur du thème</string>
     <string name="settings_theme_color_summary">Couleur qui apparaît le plus souvent dans l’application</string>
+    <string name="settings_theme_color_summary_dynamic_color">Désactivée lorsque les couleurs dynamiques sont actives</string>
     <string name="settings_material_design_3_title">Material Design 3</string>
+    <string name="settings_dynamic_color_title">Couleurs dynamiques</string>
+    <string name="settings_dynamic_color_summary">Utiliser les couleurs du fond d’écran (Material You)</string>
     <string name="settings_night_mode_title">Mode nuit</string>
     <string-array name="settings_night_mode_entries">
         <item>Suivre le système</item>
@@ -703,7 +706,6 @@
     <string name="about_licenses_title">Licences</string>
     <string name="about_privacy_policy_title">Politique de confidentialité</string>
     <string name="about_author_title">Auteur</string>
-    <string name="about_author_name_title">Hai Zhang</string>
     <string name="about_author_github_title">Suivre sur GitHub</string>
     <string name="about_author_twitter_title">Suivre sur Twitter</string>
 </resources>

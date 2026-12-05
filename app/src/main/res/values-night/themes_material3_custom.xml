@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.color_primary" parent="" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_red" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_red" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_pink" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_pink" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_purple" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_purple" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_deep_purple" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_deep_purple" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_indigo" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_indigo" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_blue" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_blue" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_light_blue" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_light_blue" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_cyan" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_cyan" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_teal" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_teal" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_green" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_green" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_light_green" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_light_green" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_lime" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_lime" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_yellow" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_yellow" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_amber" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_amber" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_orange" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_orange" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_deep_orange" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_deep_orange" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_brown" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_brown" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_grey" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_grey" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.material_blue_grey" parent="ThemeOverlay.MaterialFiles.Material3.Dark.material_blue_grey" />
+</resources>

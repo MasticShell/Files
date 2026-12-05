@@ -7,6 +7,14 @@
 
 <notices>
 
+    <!-- TODO: Update URL with actual MasticShell Files repository URL once created. -->
+    <notice>
+        <name>Files (MasticShell)</name>
+        <url>https://github.com/MasticShell/Files</url>
+        <copyright>Copyright 2026 MasticShell (fork of Material Files)</copyright>
+        <license>GNU General Public License 3.0</license>
+    </notice>
+
     <notice>
         <name>Material Files</name>
         <url>https://github.com/zhanghai/MaterialFiles</url>

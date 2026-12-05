@@ -10,4 +10,9 @@
     <color name="system_window_scrim_light_material3">#99FFFFFF</color>
     <color name="system_window_scrim_dark_material3">#661F1F1F</color>
     <color name="system_window_scrim_material3">@color/system_window_scrim_light_material3</color>
+
+    <color name="amoled_surface_container_low">#0A0A0A</color>
+    <color name="amoled_surface_container">#121212</color>
+    <color name="amoled_surface_container_high">#1A1A1A</color>
+    <color name="amoled_surface_container_highest">#222222</color>
 </resources>

@@ -7,7 +7,7 @@
 
 <resources>
 
-    <string name="app_name">Material Filer</string>
+    <string name="app_name">Filer</string>
 
     <string name="close">Luk</string>
     <string name="copy">Kopiér</string>
@@ -670,7 +670,6 @@
     <string name="about_licenses_title">Licenser</string>
     <string name="about_privacy_policy_title">Privatlivspolitik</string>
     <string name="about_author_title">Udvikler</string>
-    <string name="about_author_name_title">Hai Zhang</string>
     <string name="about_author_github_title">Følg på Github</string>
     <string name="about_author_twitter_title">Følg på X (Twitter)</string>
 </resources>

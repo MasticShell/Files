@@ -5,11 +5,14 @@ android {
             def propertiesFile = rootProject.file('signing.properties')
             if (propertiesFile.exists()) {
                 properties = new Properties()
-                properties.load(propertiesFile.newDataInputStream())
+                propertiesFile.withInputStream { properties.load(it) }
+            }
+            def isReleaseTask = gradle.startParameter.taskNames.any {
+                it.toLowerCase().contains('release')
             }
             def getString = { String propertyName, String environmentName, String prompt ->
                 return properties?.get(propertyName) ?: System.getenv(environmentName) ?:
-                        System.console()?.readLine('\n' + prompt + ': ')
+                        (isReleaseTask ? System.console()?.readLine('\n' + prompt + ': ') : null)
             }
 
             storeFile getString('storeFile', 'STORE_FILE', 'Store file')?.with(rootProject.&file)

@@ -1,0 +1,4 @@
+- Initial MasticShell Files 1.0.0 release (based on Material Files 1.7.5).
+- 100% FOSS build with Firebase Analytics and Crashlytics removed.
+- Localized app name across all 34 supported languages.
+- Material Design 3 and Material You dynamic color enabled by default, custom accent color picker available in MD3, and enhanced pure black AMOLED night mode.

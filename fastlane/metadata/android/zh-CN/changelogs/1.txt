@@ -1,0 +1,4 @@
+- MasticShell 文件 1.0.0 首个版本（基于 Material Files 1.7.5）。
+- 100% 自由开源构建，完全移除 Firebase 与 Crashlytics。
+- 应用名称已本地化至全部 34 种支持语言。
+- 默认启用 Material Design 3 与 Material You 动态取色，支持 MD3 强调色选择及增强纯黑 AMOLED 夜间模式。

@@ -7,7 +7,7 @@
 
 <resources>
 
-    <style name="Platform.V23.Theme.MaterialFiles.Material3" parent="Theme.Material3.DynamicColors.DayNight.NoActionBar">
+    <style name="Platform.V23.Theme.MaterialFiles.Material3" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimaryDark">@color/system_window_scrim_material3</item>
         <item name="android:windowLightStatusBar">?isLightTheme</item>
     </style>
@@ -60,7 +60,7 @@
     </style>
     <style name="Theme.MaterialFiles.Material3.Translucent" parent="Base.Theme.MaterialFiles.Material3.Translucent" />
 
-    <style name="Platform.V23.Theme.MaterialFiles.Material3.Immersive" parent="Theme.Material3.DynamicColors.Dark.NoActionBar">
+    <style name="Platform.V23.Theme.MaterialFiles.Material3.Immersive" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:navigationBarColor">?colorPrimaryDark</item>
 
         <item name="colorPrimaryDark">@color/dark_50_percent</item>
@@ -102,4 +102,8 @@
     <style name="Theme.MaterialFiles.Material3.Black" />
     <style name="Theme.MaterialFiles.Material3.Translucent.Black" />
     <style name="Theme.MaterialFiles.Material3.Immersive.Black" />
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.Black" parent="" />
+    <style name="ThemeOverlay.MaterialFiles.Material3.Translucent.Black" parent="" />
+    <style name="ThemeOverlay.MaterialFiles.Material3.Immersive.Black" parent="" />
 </resources>
