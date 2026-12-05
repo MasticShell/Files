@@ -43,9 +43,7 @@ class AboutFragment : Fragment() {
     }
 
     companion object {
-        // TODO: Update with actual MasticShell Files repository URL once created.
         private val GITHUB_URI = Uri.parse("https://github.com/MasticShell/Files")
-        // TODO: Update with actual MasticShell GitHub profile URL once created.
         private val AUTHOR_GITHUB_URI = Uri.parse("https://github.com/MasticShell")
     }
 }

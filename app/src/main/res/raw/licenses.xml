@@ -7,7 +7,6 @@
 
 <notices>
 
-    <!-- TODO: Update URL with actual MasticShell Files repository URL once created. -->
     <notice>
         <name>Files (MasticShell)</name>
         <url>https://github.com/MasticShell/Files</url>

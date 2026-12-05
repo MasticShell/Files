@@ -1,6 +1,5 @@
 # 文件 (MasticShell Files)
 
-<!-- TODO: Update GitHub repository URLs once the MasticShell/Files repository is created. -->
 [![Android CI 状态](https://github.com/MasticShell/Files/workflows/Android%20CI/badge.svg)](https://github.com/MasticShell/Files/actions) [![GitHub 发行版](https://img.shields.io/github/v/release/MasticShell/Files)](https://github.com/MasticShell/Files/releases) [![许可证](https://img.shields.io/github/license/MasticShell/Files?color=blue)](LICENSE)
 
 一个由 **MasticShell** 维护的 100% 开源（FOSS）Material Design 3 文件管理器，适用于 Android 6.0+。

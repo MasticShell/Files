@@ -15,5 +15,4 @@ Network permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`) ar
 
 ## Contact
 
-<!-- TODO: Update GitHub repository URL once created. -->
 If you have any questions about this Privacy Policy, please open an issue at https://github.com/MasticShell/Files.

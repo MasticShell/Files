@@ -2,7 +2,6 @@
 
 [本文中文版](README_zh-CN.md)
 
-<!-- TODO: Update GitHub repository URLs once the MasticShell/Files repository is created. -->
 [![Android CI status](https://github.com/MasticShell/Files/workflows/Android%20CI/badge.svg)](https://github.com/MasticShell/Files/actions) [![GitHub release](https://img.shields.io/github/v/release/MasticShell/Files)](https://github.com/MasticShell/Files/releases) [![License](https://img.shields.io/github/license/MasticShell/Files?color=blue)](LICENSE)
 
 An open source, 100% FOSS Material Design 3 file manager for Android 6.0+, maintained by **MasticShell**.
