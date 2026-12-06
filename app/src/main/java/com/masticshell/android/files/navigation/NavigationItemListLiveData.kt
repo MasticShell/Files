@@ -7,6 +7,7 @@ package com.masticshell.android.files.navigation
 
 import androidx.lifecycle.MediatorLiveData
 import com.masticshell.android.files.settings.Settings
+import com.masticshell.android.files.storage.RemovableVolumePrefsStore
 import com.masticshell.android.files.storage.StorageVolumeListLiveData
 
 object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
@@ -15,6 +16,7 @@ object NavigationItemListLiveData : MediatorLiveData<List<NavigationItem?>>() {
         loadValue()
         addSource(Settings.STORAGES) { loadValue() }
         addSource(StorageVolumeListLiveData) { loadValue() }
+        addSource(RemovableVolumePrefsStore.prefsLiveData) { loadValue() }
         addSource(StandardDirectoriesLiveData) { loadValue() }
         addSource(Settings.BOOKMARK_DIRECTORIES) { loadValue() }
     }

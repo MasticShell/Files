@@ -14,6 +14,7 @@ import com.masticshell.android.files.coil.initializeCoil
 import com.masticshell.android.files.filejob.fileJobNotificationTemplate
 import com.masticshell.android.files.ftpserver.ftpServerServiceNotificationTemplate
 import com.masticshell.android.files.hiddenapi.HiddenApi
+import com.masticshell.android.files.logging.AppLogStore
 import com.masticshell.android.files.provider.FileSystemProviders
 import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.storage.FtpServerAuthenticator
@@ -30,6 +31,7 @@ import com.masticshell.android.files.provider.smb.client.Client as SmbClient
 import com.masticshell.android.files.provider.webdav.client.Client as WebDavClient
 
 val appInitializers = listOf(
+    ::initializeLocalLogging,
     ::disableHiddenApiChecks,
     ::initializeWebViewDebugging,
     ::initializeCoil,
@@ -40,6 +42,10 @@ val appInitializers = listOf(
     ::initializeNightMode,
     ::createNotificationChannels
 )
+
+private fun initializeLocalLogging() {
+    AppLogStore.initialize(application, isPdfProcess = false)
+}
 
 private fun disableHiddenApiChecks() {
     HiddenApi.disableHiddenApiChecks()

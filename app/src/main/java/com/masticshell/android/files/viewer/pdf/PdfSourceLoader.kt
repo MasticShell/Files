@@ -102,6 +102,24 @@ object PdfSourceLoader {
         val resolvedPath = extraDisplayPath?.takeIf { it.isNotBlank() }
             ?: if (uri.scheme == "file") uri.path else null
 
+        // Ultra-fast direct path: when we have a readable local file path, open it directly
+        // inside :pdf_viewer without waking the main process or triggering ContentProvider IPC.
+        if (resolvedPath != null) {
+            val localFile = File(resolvedPath)
+            if (localFile.isFile && localFile.canRead() && localFile.length() > 0L) {
+                return@withContext LoadedPdfSource(
+                    originalUri = uri,
+                    displayName = displayName ?: localFile.name,
+                    displayPath = resolvedPath,
+                    fileSize = localFile.length(),
+                    cachedFile = null,
+                    pfdProvider = {
+                        ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                    }
+                )
+            }
+        }
+
         // Fast path: direct seekable regular file descriptor (local disk, zero copy).
         if (canOpenDirectlyAsRegularFile(context, uri)) {
             val directSize = if (fileSize >= 0L) fileSize else tryStatSize(context, uri)

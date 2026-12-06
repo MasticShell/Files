@@ -58,6 +58,20 @@
             android:layout_height="match_parent"
             android:background="@drawable/file_item_grid_thumbnail_outline"
             android:duplicateParentState="true" />
+
+        <ImageView
+            android:id="@+id/favoriteBadge"
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_gravity="end|top"
+            android:layout_margin="6dp"
+            android:background="@drawable/badge_background_18dp"
+            android:contentDescription="@null"
+            android:importantForAccessibility="no"
+            android:padding="2dp"
+            android:src="@drawable/ic_star_white_24dp"
+            android:visibility="gone"
+            app:tint="?colorPrimary" />
     </com.masticshell.android.files.ui.AspectRatioFrameLayout>
 
     <LinearLayout

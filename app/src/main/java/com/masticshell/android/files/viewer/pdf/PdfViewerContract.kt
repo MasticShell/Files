@@ -8,6 +8,7 @@ package com.masticshell.android.files.viewer.pdf
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.preference.PreferenceManager
 import org.json.JSONObject
@@ -20,6 +21,7 @@ import java.io.File
  */
 object PdfViewerContract {
     const val ACTIVITY_CLASS_NAME = "com.masticshell.android.files.viewer.pdf.PdfViewerActivity"
+    const val LAUNCHER_ALIAS_CLASS_NAME = "com.masticshell.android.files.viewer.pdf.PdfLauncherAlias"
     const val EXTRA_DISPLAY_NAME = "com.masticshell.android.files.pdf.extra.DISPLAY_NAME"
     const val EXTRA_DISPLAY_PATH = "com.masticshell.android.files.pdf.extra.DISPLAY_PATH"
     const val EXTRA_FILE_SIZE = "com.masticshell.android.files.pdf.extra.FILE_SIZE"
@@ -85,5 +87,33 @@ object PdfViewerContract {
     fun clearReadingHistory(context: Context): Boolean {
         val file = stateFile(context)
         return !file.exists() || file.delete()
+    }
+
+    fun setLauncherIconEnabled(context: Context, enabled: Boolean) {
+        syncConfigSnapshot(context)
+        val component = ComponentName(context.packageName, LAUNCHER_ALIAS_CLASS_NAME)
+        val state = if (enabled) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        try {
+            context.packageManager.setComponentEnabledSetting(
+                component,
+                state,
+                PackageManager.DONT_KILL_APP
+            )
+        } catch (_: Exception) {
+        }
+    }
+
+    fun isLauncherIconEnabled(context: Context): Boolean {
+        val component = ComponentName(context.packageName, LAUNCHER_ALIAS_CLASS_NAME)
+        return try {
+            context.packageManager.getComponentEnabledSetting(component) ==
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } catch (_: Exception) {
+            false
+        }
     }
 }

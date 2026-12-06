@@ -7,6 +7,7 @@ package com.masticshell.android.files.filelist
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.storage.StorageVolume
 import android.text.TextUtils
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -26,6 +28,7 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -39,21 +42,31 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.core.view.GravityCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.commit
 import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.leinardi.android.speeddial.SpeedDialView
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import com.masticshell.android.files.R
+import com.masticshell.android.files.analyzer.StorageAnalyzerActivity
 import com.masticshell.android.files.app.application
 import com.masticshell.android.files.app.clipboardManager
 import com.masticshell.android.files.compat.checkSelfPermissionCompat
@@ -64,26 +77,51 @@ import com.masticshell.android.files.databinding.FileListFragmentBottomBarInclud
 import com.masticshell.android.files.databinding.FileListFragmentContentIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentSpeedDialIncludeBinding
+import com.masticshell.android.files.databinding.HomeDashboardIncludeBinding
+import com.masticshell.android.files.databinding.TrashViewIncludeBinding
+import com.masticshell.android.files.extras.ExtraFeaturesActivity
+import com.masticshell.android.files.favorites.FavoritesStore
 import com.masticshell.android.files.file.FileItem
 import com.masticshell.android.files.file.MimeType
+import com.masticshell.android.files.file.asFileSize
 import com.masticshell.android.files.file.asMimeTypeOrNull
 import com.masticshell.android.files.file.extension
 import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.file.isApk
 import com.masticshell.android.files.file.isImage
 import com.masticshell.android.files.filejob.FileJobService
+import com.masticshell.android.files.filejob.FileJobSnapshot
+import com.masticshell.android.files.filejob.FileJobsDialog
 import com.masticshell.android.files.filelist.FileSortOptions.By
 import com.masticshell.android.files.filelist.FileSortOptions.Order
 import com.masticshell.android.files.fileproperties.FilePropertiesDialogFragment
+import com.masticshell.android.files.home.HomeDashboardController
+import com.masticshell.android.files.home.RecentFilesLoader
+import com.masticshell.android.files.logging.AppLogStore
 import com.masticshell.android.files.navigation.BookmarkDirectories
 import com.masticshell.android.files.navigation.BookmarkDirectory
+import com.masticshell.android.files.navigation.EditBookmarkDirectoryDialogActivity
+import com.masticshell.android.files.navigation.EditBookmarkDirectoryDialogFragment
 import com.masticshell.android.files.navigation.NavigationFragment
 import com.masticshell.android.files.navigation.NavigationRootMapLiveData
+import com.masticshell.android.files.navigation.StandardDirectoriesLiveData
 import com.masticshell.android.files.provider.archive.createArchiveRootPath
 import com.masticshell.android.files.provider.archive.isArchivePath
 import com.masticshell.android.files.provider.linux.isLinuxPath
+import com.masticshell.android.files.settings.DefaultAppCategory
+import com.masticshell.android.files.settings.DefaultAppRule
+import com.masticshell.android.files.settings.DefaultAppsStore
 import com.masticshell.android.files.settings.Settings
+import com.masticshell.android.files.settings.SettingsActivity
+import com.masticshell.android.files.settings.StandardDirectoryListActivity
+import com.masticshell.android.files.storage.RemovableVolumePrefsStore
+import com.masticshell.android.files.storage.Storage
+import com.masticshell.android.files.storage.StorageVolumeListLiveData
 import com.masticshell.android.files.terminal.Terminal
+import com.masticshell.android.files.trash.TrashEntry
+import com.masticshell.android.files.trash.TrashListAdapter
+import com.masticshell.android.files.trash.TrashManager
+import com.masticshell.android.files.trash.TrashUndoPillController
 import com.masticshell.android.files.ui.AppBarLayoutExpandHackListener
 import com.masticshell.android.files.ui.CoordinatorAppBarLayout
 import com.masticshell.android.files.ui.DrawerLayoutOnBackPressedCallback
@@ -131,6 +169,8 @@ import com.masticshell.android.files.util.valueCompat
 import com.masticshell.android.files.util.viewModels
 import com.masticshell.android.files.util.withChooser
 import com.masticshell.android.files.viewer.image.ImageViewerActivity
+import com.masticshell.android.files.viewer.text.TextEditorActivity
+import java.io.File
 
 class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.Listener,
     ConfirmReplaceFileDialogFragment.Listener, OpenApkDialogFragment.Listener,
@@ -181,15 +221,71 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var adapter: FileListAdapter
 
-    private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 1000) {
+    private lateinit var homeController: HomeDashboardController
+    private lateinit var trashAdapter: TrashListAdapter
+    private lateinit var trashUndoPillController: TrashUndoPillController
+    private lateinit var tabBarAdapter: TabBarAdapter
+    private var navigationBackCallback: OnBackPressedCallback? = null
+    private var lastBottomSystemInsetPx: Int = 0
+    private var recentsJob: Job? = null
+    private var favoritesJob: Job? = null
+    private var trashRefreshJob: Job? = null
+    private var pendingHighlightPath: Path? = null
+    private var allowPickOnHome: Boolean = false
+    private val optimisticallyHiddenPaths = mutableSetOf<Path>()
+    private val optimisticallyRestoredItems = LinkedHashMap<Path, FileItem>()
+    private val optimisticallyHiddenTrashIds = mutableSetOf<String>()
+
+    private val isTabBarVisible: Boolean
+        get() = viewModel.pickOptions == null &&
+            (resources.configuration.smallestScreenWidthDp >= 600 ||
+                Settings.SHOW_TABS_ON_PHONE.valueCompat)
+
+    private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 280) {
         if (!isResumed || !viewModel.isSearchViewExpanded) {
             return@DebouncedRunnable
         }
         val query = viewModel.searchViewQuery
-        if (query.isEmpty()) {
-            return@DebouncedRunnable
+        when (viewModel.destination) {
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES -> {
+                updateVirtualFileListView()
+                return@DebouncedRunnable
+            }
+            ExplorerDestination.TRASH -> {
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                return@DebouncedRunnable
+            }
+            ExplorerDestination.HOME -> {
+                if (query.isEmpty()) {
+                    if (viewModel.searchState.isSearching) {
+                        stopSearchAndRestoreImmediately()
+                    }
+                    return@DebouncedRunnable
+                }
+                AppLogStore.logActivity(
+                    requireContext(),
+                    "SEARCH",
+                    "Query=\"$query\" in HOME (${viewModel.currentPath.toUserFriendlyString()})"
+                )
+                viewModel.search(query)
+                applyDestinationUi()
+                return@DebouncedRunnable
+            }
+            ExplorerDestination.DIRECTORY -> {
+                if (query.isEmpty()) {
+                    if (viewModel.searchState.isSearching) {
+                        stopSearchAndRestoreImmediately()
+                    }
+                    return@DebouncedRunnable
+                }
+                AppLogStore.logActivity(
+                    requireContext(),
+                    "SEARCH",
+                    "Query=\"$query\" in ${viewModel.currentPath.toUserFriendlyString()}"
+                )
+                viewModel.search(query)
+            }
         }
-        viewModel.search(query)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -221,6 +317,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val activity = requireActivity() as AppCompatActivity
         activity.setTitle(R.string.file_list_title)
         activity.setSupportActionBar(binding.toolbar)
+        binding.toolbar.isBackInvokedCallbackEnabled = false
         overlayActionMode = OverlayToolbarActionMode(binding.overlayToolbar, binding.toolbar)
         bottomActionMode = PersistentBarLayoutToolbarActionMode(
             binding.persistentBarLayout, binding.bottomBarLayout, binding.bottomToolbar
@@ -260,19 +357,107 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             true
         }
 
-        val viewLifecycleOwner = viewLifecycleOwner
-        addOnBackPressedCallback(
-            object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() {
-                    viewModel.navigateUp()
+        // Home dashboard, Trash view, 5s Undo pill, and Multi-Tab bar.
+        val appContext = requireContext().applicationContext
+        FavoritesStore.ensureLoaded(appContext)
+        TrashManager.ensureLoaded(appContext)
+
+        homeController = HomeDashboardController(
+            binding.homeBinding,
+            object : HomeDashboardController.Listener {
+                override fun onOpenRecentFile(file: FileItem) = openFile(file)
+                override fun onSeeAllRecents() = navigateToRecents()
+                override fun onOpenFavorites() = navigateToFavorites()
+                override fun onOpenTrash() = navigateToTrash()
+                override fun onOpenDirectory(path: Path, asRoot: Boolean) {
+                    collapseSearchView()
+                    viewModel.clearSelectedFiles()
+                    viewModel.resetTo(path)
+                    val entryIdx = viewModel.currentTrailData?.currentIndex ?: -1
+                    viewModel.setDestination(
+                        ExplorerDestination.DIRECTORY,
+                        canReturnHomeOnBack = true,
+                        entryTrailIndex = entryIdx,
+                        clearReturnDestination = true,
+                        returnToCallerOnBack = false
+                    )
+                    syncCurrentTabTitle()
+                }
+                override fun onEditStandardDirectories() {
+                    startActivitySafe(StandardDirectoryListActivity::class.createIntent())
+                }
+                override fun onEditBookmark(bookmark: BookmarkDirectory) {
+                    startActivitySafe(
+                        EditBookmarkDirectoryDialogActivity::class.createIntent()
+                            .putArgs(EditBookmarkDirectoryDialogFragment.Args(bookmark))
+                    )
+                }
+                override fun onEditStorage(storage: Storage) {
+                    startActivitySafe(storage.createEditIntent())
+                }
+                override fun onEditRemovableVolume(volume: StorageVolume) {
+                    RemovableVolumePrefsStore.showOptionsSheet(requireContext(), volume)
+                }
+                override fun onEjectRemovableVolume(volume: StorageVolume) {
+                    RemovableVolumePrefsStore.ejectVolume(requireContext())
+                }
+                override fun onAnalyzeStorage(volumePath: String, title: String) {
+                    startActivitySafe(
+                        StorageAnalyzerActivity.createIntent(requireContext(), volumePath, title)
+                    )
+                }
+                override fun onLaunchIntent(intent: Intent) {
+                    startActivitySafe(intent)
+                }
+                override fun onRefreshHome() {
+                    loadRecents(showSpinner = true)
+                    homeController.refreshFolders()
+                    homeController.refreshStorages()
                 }
             }
-                .also { callback ->
-                    viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
-                        callback.isEnabled = viewModel.canNavigateUpBreadcrumb
-                    }
-                }
         )
+
+        trashUndoPillController = TrashUndoPillController(binding.trashUndoPill)
+        trashAdapter = TrashListAdapter(object : TrashListAdapter.Listener {
+            override fun onRestore(entry: TrashEntry) = restoreTrashEntry(entry)
+            override fun onDeleteForever(entry: TrashEntry) = confirmDeleteTrashForever(entry)
+            override fun onItemClick(entry: TrashEntry) = showTrashItemSheet(entry)
+        })
+        binding.trashBinding.trashRecyclerView.layoutManager = LinearLayoutManager(activity)
+        binding.trashBinding.trashRecyclerView.adapter = trashAdapter
+        binding.trashBinding.emptyTrashButton.setOnClickListener { confirmEmptyTrash() }
+
+        tabBarAdapter = TabBarAdapter(
+            onSelectTab = { index -> onTabSelected(index) },
+            onCloseTab = { index -> onTabClosed(index) }
+        )
+        binding.tabBarRecyclerView.layoutManager =
+            LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        binding.tabBarRecyclerView.adapter = tabBarAdapter
+        binding.newTabButton.setOnClickListener { openNewHomeTab() }
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout) { _, insets ->
+            val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            lastBottomSystemInsetPx = sysBottom
+            val d = resources.displayMetrics.density
+            homeController.setBottomPadding((32 * d).roundToInt() + sysBottom)
+            binding.trashBinding.trashRecyclerView.updatePaddingRelative(
+                bottom = (32 * d).roundToInt() + sysBottom
+            )
+            updateUndoPillMargins()
+            insets
+        }
+
+        val viewLifecycleOwner = viewLifecycleOwner
+        val backCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                handleNavigationBack()
+            }
+        }
+        navigationBackCallback = backCallback
+        addOnBackPressedCallback(backCallback)
+        viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
+        viewModel.searchStateLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
         addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
         addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
         binding.drawerLayout?.let {
@@ -282,10 +467,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!viewModel.hasTrail) {
             var path = argsPath
             val intent = args.intent
+            val requestedDest = intent.getStringExtra(FileListActivity.EXTRA_DESTINATION)
+                ?.let { runCatching { ExplorerDestination.valueOf(it) }.getOrNull() }
+            val pickStartOnHome =
+                intent.getBooleanExtra(FileListActivity.EXTRA_PICK_START_ON_HOME, false)
+            val returnToCaller =
+                intent.getBooleanExtra(FileListActivity.EXTRA_RETURN_TO_CALLER, false)
+            allowPickOnHome = pickStartOnHome
+            pendingHighlightPath = intent.getStringExtra(FileListActivity.EXTRA_HIGHLIGHT_PATH)
+                ?.let { runCatching { Paths.get(java.net.URI.create(it)) }.getOrNull() }
+            var isExplicitNavigation = path != null || intent.action == Intent.ACTION_VIEW
             var pickOptions: PickOptions? = null
             when (val action = intent.action) {
                 Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT,
                 Intent.ACTION_CREATE_DOCUMENT -> {
+                    isExplicitNavigation = true
                     val mode = if (action == Intent.ACTION_CREATE_DOCUMENT) {
                         PickOptions.Mode.CREATE_FILE
                     } else {
@@ -313,17 +509,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         PickOptions(mode, fileName, readOnly, mimeTypes, localOnly, allowMultiple)
                 }
                 Intent.ACTION_OPEN_DOCUMENT_TREE -> {
+                    isExplicitNavigation = true
                     val localOnly = intent.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false)
                     pickOptions = PickOptions(
                         PickOptions.Mode.OPEN_DIRECTORY, null, false, emptyList(), localOnly, false
                     )
                 }
-                ACTION_VIEW_DOWNLOADS ->
+                ACTION_VIEW_DOWNLOADS -> {
+                    isExplicitNavigation = true
                     path = Paths.get(
                         Environment.getExternalStoragePublicDirectory(
                             Environment.DIRECTORY_DOWNLOADS
                         ).path
                     )
+                }
                 else ->
                     if (path != null) {
                         val mimeType = intent.type?.asMimeTypeOrNull()
@@ -339,6 +538,33 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (pickOptions != null) {
                 viewModel.pickOptions = pickOptions
             }
+            val initialDest = when {
+                pickOptions != null -> if (pickStartOnHome) {
+                    ExplorerDestination.HOME
+                } else {
+                    ExplorerDestination.DIRECTORY
+                }
+                requestedDest != null -> requestedDest
+                !isExplicitNavigation && Settings.START_ON_HOME.valueCompat -> ExplorerDestination.HOME
+                else -> ExplorerDestination.DIRECTORY
+            }
+            val initialTitle = computeTabTitle(initialDest, path)
+            val initialEntryIdx = if (returnToCaller) {
+                viewModel.currentTrailData?.currentIndex ?: -1
+            } else {
+                -1
+            }
+            val canReturnHome = !returnToCaller &&
+                initialDest != ExplorerDestination.HOME &&
+                requestedDest != null && Settings.START_ON_HOME.valueCompat
+            viewModel.ensureInitialTab(
+                initialDestination = initialDest,
+                initialPath = path,
+                title = initialTitle,
+                canReturnHome = canReturnHome,
+                entryTrailIndex = initialEntryIdx,
+                returnToCallerOnBack = returnToCaller
+            )
         }
         viewModel.currentPathLiveData.observe(viewLifecycleOwner) { onCurrentPathChanged(it) }
         viewModel.searchViewExpandedLiveData.observe(viewLifecycleOwner) {
@@ -372,7 +598,87 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (adapter.itemCount > 0) {
                 adapter.notifyItemRangeChanged(0, adapter.itemCount)
             }
+            if (viewModel.destination == ExplorerDestination.HOME) {
+                homeController.setRecents(viewModel.cachedRecents)
+            }
         }
+        viewModel.destinationLiveData.observe(viewLifecycleOwner) { onDestinationChanged(it) }
+        viewModel.tabsLiveData.observe(viewLifecycleOwner) { tabs ->
+            tabBarAdapter.submit(tabs, viewModel.activeTabIndex)
+        }
+        viewModel.activeTabIndexLiveData.observe(viewLifecycleOwner) { idx ->
+            tabBarAdapter.submit(viewModel.tabsLiveData.value.orEmpty(), idx)
+            if (idx >= 0 && idx < tabBarAdapter.itemCount) {
+                binding.tabBarRecyclerView.scrollToPosition(idx)
+            }
+        }
+        Settings.SHOW_TABS_ON_PHONE.observe(viewLifecycleOwner) { updateTabBarVisibility() }
+        FavoritesStore.urisLiveData.observe(viewLifecycleOwner) { uris ->
+            adapter.favoriteUris = uris
+            homeController.setFavoriteUris(uris)
+            if (viewModel.selectedFiles.isNotEmpty()) {
+                updateOverlayToolbar()
+            }
+            if (viewModel.destination == ExplorerDestination.FAVORITES) {
+                loadFavorites(showSpinner = false)
+            }
+        }
+        TrashManager.entriesLiveData.observe(viewLifecycleOwner) { entries ->
+            val totalSize = entries.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+            homeController.setTrashSummary(entries.size, totalSize)
+            if (viewModel.destination == ExplorerDestination.TRASH) {
+                updateTrashListUi(entries)
+            }
+        }
+        Settings.TRASH_RETENTION_DAYS.observe(viewLifecycleOwner) {
+            val days = Settings.getTrashRetentionDaysValue()
+            trashAdapter.retentionDays = days
+            updateTrashBannerText(days)
+        }
+        StandardDirectoriesLiveData.observe(viewLifecycleOwner) {
+            homeController.refreshFolders()
+        }
+        Settings.BOOKMARK_DIRECTORIES.observe(viewLifecycleOwner) {
+            homeController.refreshFolders()
+        }
+        Settings.STORAGES.observe(viewLifecycleOwner) {
+            homeController.refreshStorages()
+        }
+        StorageVolumeListLiveData.observe(viewLifecycleOwner) {
+            homeController.refreshStorages()
+        }
+        RemovableVolumePrefsStore.prefsLiveData.observe(viewLifecycleOwner) {
+            homeController.refreshStorages()
+        }
+        FileJobService.activeJobsLiveData.observe(viewLifecycleOwner) { jobs ->
+            updateTransfersActionItem(jobs)
+        }
+        updateTabBarVisibility()
+
+        if (savedInstanceState == null &&
+            args.intent.getBooleanExtra(FileListActivity.EXTRA_OPEN_TRANSFERS, false)
+        ) {
+            binding.root.post {
+                if (isAdded) {
+                    FileJobsDialog.show(requireContext(), viewLifecycleOwner)
+                }
+            }
+        }
+
+        // Lazy, throttled Trash purge (zero I/O if trash_index.json does not exist).
+        viewLifecycleOwner.lifecycleScope.launch {
+            TrashManager.purgeExpiredIfNeeded(appContext, Settings.getTrashRetentionDaysValue())
+        }
+    }
+
+    override fun onDestroyView() {
+        recentsJob?.cancel()
+        favoritesJob?.cancel()
+        trashRefreshJob?.cancel()
+        if (this::trashUndoPillController.isInitialized) {
+            trashUndoPillController.dismiss(immediate = true)
+        }
+        super.onDestroyView()
     }
 
     override fun onResume() {
@@ -384,6 +690,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!viewModel.isStorageAccessRequested) {
             ensureNotificationPermission()
         }
+        updateTabBarVisibility()
+        when (viewModel.destination) {
+            ExplorerDestination.HOME -> {
+                homeController.refreshStorages()
+                loadRecents(showSpinner = false)
+            }
+            ExplorerDestination.RECENTS -> loadRecents(showSpinner = false)
+            ExplorerDestination.FAVORITES -> loadFavorites(showSpinner = false)
+            ExplorerDestination.TRASH -> refreshTrash()
+            ExplorerDestination.DIRECTORY -> {}
+        }
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -391,6 +708,34 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
         menuBinding = MenuBinding.inflate(menu, inflater)
         setUpSearchView()
+        setUpTransfersActionView()
+        updateTransfersActionItem(FileJobService.activeJobsLiveData.value.orEmpty())
+    }
+
+    private fun setUpTransfersActionView() {
+        val actionView = menuBinding.transfersItem.actionView ?: return
+        actionView.findViewById<View>(R.id.transfersPillButton)?.setOnClickListener {
+            FileJobsDialog.show(requireContext(), viewLifecycleOwner)
+        }
+    }
+
+    private fun updateTransfersActionItem(jobs: List<FileJobSnapshot>) {
+        if (!this::menuBinding.isInitialized) return
+        val hasJobs = jobs.isNotEmpty()
+        menuBinding.transfersItem.isVisible = hasJobs
+        if (!hasJobs) return
+        val actionView = menuBinding.transfersItem.actionView ?: return
+        val spinner = actionView.findViewById<View>(R.id.transfersSpinner)
+        val pausedIcon = actionView.findViewById<ImageView>(R.id.transfersPausedIcon)
+        val label = actionView.findViewById<TextView>(R.id.transfersLabel)
+        val allPaused = jobs.all { it.isPaused }
+        spinner?.isVisible = !allPaused
+        pausedIcon?.isVisible = allPaused
+        label?.text = if (jobs.size == 1 && jobs[0].percent >= 0) {
+            "${jobs[0].percent}%"
+        } else {
+            jobs.size.toString()
+        }
     }
 
     private fun setUpSearchView() {
@@ -404,18 +749,56 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         // SearchView.OnCloseListener.onClose() is not always called.
         menuBinding.searchItem.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
-            override fun onMenuItemActionExpand(item: MenuItem): Boolean = true
+            override fun onMenuItemActionExpand(item: MenuItem): Boolean {
+                viewModel.isSearchViewExpanded = true
+                return true
+            }
 
             override fun onMenuItemActionCollapse(item: MenuItem): Boolean {
+                debouncedSearchRunnable.cancel()
                 viewModel.isSearchViewExpanded = false
-                viewModel.stopSearching()
+                viewModel.searchViewQuery = ""
+                stopSearchAndRestoreImmediately()
+                updateBackCallbackEnabled()
                 return true
             }
         })
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String): Boolean {
                 debouncedSearchRunnable.cancel()
-                viewModel.search(query)
+                viewModel.searchViewQuery = query
+                hideSoftKeyboard()
+                when (viewModel.destination) {
+                    ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
+                        updateVirtualFileListView()
+                    ExplorerDestination.TRASH ->
+                        updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                    ExplorerDestination.HOME -> {
+                        if (query.isNotBlank()) {
+                            AppLogStore.logActivity(
+                                requireContext(),
+                                "SEARCH",
+                                "Submit=\"$query\" in HOME (${viewModel.currentPath.toUserFriendlyString()})"
+                            )
+                            viewModel.search(query)
+                            applyDestinationUi()
+                        } else if (viewModel.searchState.isSearching) {
+                            stopSearchAndRestoreImmediately()
+                        }
+                    }
+                    ExplorerDestination.DIRECTORY -> {
+                        if (query.isNotBlank()) {
+                            AppLogStore.logActivity(
+                                requireContext(),
+                                "SEARCH",
+                                "Submit=\"$query\" in ${viewModel.currentPath.toUserFriendlyString()}"
+                            )
+                            viewModel.search(query)
+                        } else if (viewModel.searchState.isSearching) {
+                            stopSearchAndRestoreImmediately()
+                        }
+                    }
+                }
                 return true
             }
 
@@ -424,7 +807,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     return false
                 }
                 viewModel.searchViewQuery = query
-                debouncedSearchRunnable()
+                when (viewModel.destination) {
+                    ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
+                        updateVirtualFileListView()
+                    ExplorerDestination.TRASH ->
+                        updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                    else -> debouncedSearchRunnable()
+                }
                 return false
             }
         })
@@ -434,8 +823,63 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun collapseSearchView() {
+        debouncedSearchRunnable.cancel()
         if (this::menuBinding.isInitialized && menuBinding.searchItem.isActionViewExpanded) {
             menuBinding.searchItem.collapseActionView()
+        } else if (viewModel.isSearchViewExpanded || viewModel.searchState.isSearching) {
+            viewModel.isSearchViewExpanded = false
+            viewModel.searchViewQuery = ""
+            stopSearchAndRestoreImmediately()
+            updateBackCallbackEnabled()
+        }
+    }
+
+    private fun stopSearchAndRestoreImmediately() {
+        val wasSearching = viewModel.searchState.isSearching
+        viewModel.stopSearching()
+        when (viewModel.destination) {
+            ExplorerDestination.HOME -> applyDestinationUi()
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
+                updateVirtualFileListView()
+            ExplorerDestination.TRASH ->
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+            ExplorerDestination.DIRECTORY -> {
+                if (wasSearching && viewModel.lastDirectoryPath == viewModel.currentPath) {
+                    val cached = viewModel.lastDirectoryFiles
+                    if (cached != null) {
+                        val visible = filterDirectoryFiles(cached)
+                        adapter.preserveOrder = false
+                        adapter.showOpenLocation = false
+                        adapter.showOpenInNewTab = isTabBarVisible
+                        adapter.replaceListAndIsSearching(visible, false)
+                        binding.toolbar.subtitle = getSubtitle(visible)
+                        binding.emptyView.setText(R.string.file_list_empty)
+                        binding.emptyView.isVisible = visible.isEmpty()
+                        binding.progress.isVisible = false
+                        binding.swipeRefreshLayout.isRefreshing = false
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isSearchActive(): Boolean =
+        viewModel.isSearchViewExpanded ||
+            (this::menuBinding.isInitialized && menuBinding.searchItem.isActionViewExpanded) ||
+            viewModel.searchState.isSearching
+
+    private fun isImeVisible(): Boolean {
+        val root = view ?: return false
+        return ViewCompat.getRootWindowInsets(root)
+            ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    }
+
+    private fun hideSoftKeyboard() {
+        val act = activity ?: return
+        val root = view ?: return
+        WindowInsetsControllerCompat(act.window, root).hide(WindowInsetsCompat.Type.ime())
+        if (this::menuBinding.isInitialized) {
+            menuBinding.searchItem.actionView?.clearFocus()
         }
     }
 
@@ -456,6 +900,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         !Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.valueCompat
                     )
                 }
+                true
+            }
+            R.id.action_transfers -> {
+                FileJobsDialog.show(requireContext(), viewLifecycleOwner)
                 true
             }
             R.id.action_view_sort -> {
@@ -537,6 +985,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun showMoreOptionsDialog() {
+        when (viewModel.destination) {
+            ExplorerDestination.HOME -> {
+                if (!viewModel.searchState.isSearching) {
+                    showHomeMoreOptionsDialog()
+                    return
+                }
+            }
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES -> {
+                showVirtualListMoreOptionsDialog()
+                return
+            }
+            ExplorerDestination.TRASH -> {
+                showTrashMoreOptionsDialog()
+                return
+            }
+            ExplorerDestination.DIRECTORY -> {}
+        }
         val pickOptions = viewModel.pickOptions
         val canSelectAll = pickOptions == null || pickOptions.allowMultiple
         val showHidden = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
@@ -720,39 +1185,95 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         updateSpanCount()
+        if (this::homeController.isInitialized) {
+            var widthDp = resources.configuration.screenWidthDp
+            val persistentDrawerLayout = binding.persistentDrawerLayout
+            if (persistentDrawerLayout != null &&
+                persistentDrawerLayout.isDrawerOpen(GravityCompat.START)
+            ) {
+                widthDp -= getDimensionDp(R.dimen.navigation_max_width).roundToInt()
+            }
+            homeController.updateFolderSpanCount(widthDp)
+        }
     }
 
     private fun onCurrentPathChanged(path: Path) {
         updateOverlayToolbar()
         updateBottomToolbar()
+        syncCurrentTabTitle()
+        updateBackCallbackEnabled()
+        if (viewModel.destination == ExplorerDestination.DIRECTORY) {
+            AppLogStore.logActivity(
+                requireContext(),
+                "DIR",
+                "Opened folder: ${path.toUserFriendlyString()}"
+            )
+        }
     }
 
     private fun onSearchViewExpandedChanged(expanded: Boolean) {
         updateViewSortMenuItems()
+        updateBackCallbackEnabled()
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
+        val dest = viewModel.destination
+        val isHomeSearching = dest == ExplorerDestination.HOME && viewModel.searchState.isSearching
+        if (dest != ExplorerDestination.DIRECTORY && !isHomeSearching) {
+            return
+        }
         val files = stateful.value
         val isSearching = viewModel.searchState.isSearching
+        if (stateful is Success && !isSearching && dest == ExplorerDestination.DIRECTORY && files != null) {
+            viewModel.lastDirectoryPath = viewModel.currentPath
+            viewModel.lastDirectoryFiles = files
+        }
+        val keepCachedUnfiltered = stateful is Loading && !isSearching && files == null &&
+            dest == ExplorerDestination.DIRECTORY &&
+            viewModel.lastDirectoryPath == viewModel.currentPath &&
+            viewModel.lastDirectoryFiles != null
+        if (keepCachedUnfiltered) {
+            val cachedVisible = filterDirectoryFiles(viewModel.lastDirectoryFiles!!)
+            binding.toolbar.subtitle = getSubtitle(cachedVisible)
+            binding.progress.isVisible = false
+            binding.errorText.isVisible = false
+            binding.emptyView.setText(R.string.file_list_empty)
+            binding.emptyView.isVisible = cachedVisible.isEmpty()
+            adapter.preserveOrder = false
+            adapter.showOpenLocation = false
+            adapter.showOpenInNewTab = isTabBarVisible
+            adapter.replaceListAndIsSearching(cachedVisible, false)
+            return
+        }
         when {
             stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
             stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
-            else -> binding.toolbar.subtitle = getSubtitle(files!!)
+            else -> binding.toolbar.subtitle = getSubtitle(filterDirectoryFiles(files!!))
         }
-        val hasFiles = !files.isNullOrEmpty()
+        val visibleFiles = files?.let { filterDirectoryFiles(it) }
+        val hasFiles = !visibleFiles.isNullOrEmpty()
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
         binding.progress.fadeToVisibilityUnsafe(stateful is Loading && !(hasFiles || isSearching))
         binding.errorText.fadeToVisibilityUnsafe(stateful is Failure && !hasFiles)
         val throwable = (stateful as? Failure)?.throwable
         if (throwable != null) {
             throwable.printStackTrace()
-            val error = throwable.toString()
+            AppLogStore.logError(
+                requireContext(),
+                "DIR",
+                "Failed listing ${viewModel.currentPath.toUserFriendlyString()}",
+                throwable
+            )
+            val detail = throwable.localizedMessage?.takeIf { it.isNotBlank() }
+                ?: throwable.javaClass.simpleName
+            val error = getString(R.string.file_job_error_generic, detail)
             if (hasFiles) {
                 showToast(error)
             } else {
                 binding.errorText.text = error
             }
         }
+        binding.emptyView.setText(R.string.file_list_empty)
         binding.emptyView.fadeToVisibilityUnsafe(stateful is Success && !hasFiles)
         if (files != null) {
             updateAdapterFileList()
@@ -760,8 +1281,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             // This resets animation as well.
             adapter.clear()
         }
-        if (stateful is Success) {
-            viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+        if (stateful is Success && dest == ExplorerDestination.DIRECTORY) {
+            val highlight = pendingHighlightPath
+            if (highlight != null) {
+                val pos = adapter.findFilePosition(highlight)
+                if (pos >= 0) {
+                    pendingHighlightPath = null
+                    binding.recyclerView.post {
+                        if (!isAdded) return@post
+                        val offset = (binding.recyclerView.height / 3).coerceAtLeast(0)
+                        layoutManager.scrollToPositionWithOffset(pos, offset)
+                        binding.recyclerView.post {
+                            if (isAdded) {
+                                adapter.triggerHighlight(highlight)
+                            }
+                        }
+                    }
+                } else {
+                    pendingHighlightPath = null
+                    viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                }
+            } else {
+                viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+            }
         }
     }
 
@@ -826,12 +1368,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!this::menuBinding.isInitialized) {
             return
         }
-        menuBinding.viewSortItem.isVisible = !viewModel.isSearchViewExpanded
+        val dest = viewModel.destination
+        val allowViewSort = dest == ExplorerDestination.DIRECTORY ||
+            dest == ExplorerDestination.FAVORITES
+        menuBinding.viewSortItem.isVisible = allowViewSort && !viewModel.isSearchViewExpanded
     }
 
     private fun navigateUp() {
         collapseSearchView()
-        viewModel.navigateUp()
+        if (!viewModel.navigateUpSafely(respectEntryPoint = false)) {
+            if (viewModel.activeTabReturnToCaller) {
+                requireActivity().finish()
+            } else if (returnToPreviousDestinationIfSet()) {
+                return
+            } else if (viewModel.activeTabCanReturnHome || Settings.START_ON_HOME.valueCompat) {
+                navigateToHome()
+            }
+        }
     }
 
     private fun showNavigateToPathDialog() {
@@ -843,7 +1396,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun refresh() {
-        viewModel.reload()
+        reloadCurrentDestination(showSpinner = true)
     }
 
     private fun setShowHiddenFiles(showHiddenFiles: Boolean) {
@@ -851,15 +1404,45 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onShowHiddenFilesChanged(showHiddenFiles: Boolean) {
-        updateAdapterFileList()
+        if (viewModel.destination == ExplorerDestination.DIRECTORY ||
+            (viewModel.destination == ExplorerDestination.HOME && viewModel.searchState.isSearching)
+        ) {
+            updateAdapterFileList()
+        }
         updateShowHiddenFilesMenuItem()
     }
 
-    private fun updateAdapterFileList() {
-        var files = viewModel.fileListStateful.value ?: return
+    private fun filterDirectoryFiles(rawFiles: List<FileItem>): List<FileItem> {
+        var files = rawFiles
+        if (optimisticallyHiddenPaths.isNotEmpty()) {
+            files = files.filterNot { it.path in optimisticallyHiddenPaths }
+        }
+        if (!viewModel.searchState.isSearching && optimisticallyRestoredItems.isNotEmpty()) {
+            val curDir = viewModel.currentPath
+            val present = files.mapTo(HashSet(files.size)) { it.path }
+            val extra = optimisticallyRestoredItems.values.filter {
+                it.path !in present && it.path !in optimisticallyHiddenPaths && it.path.parent == curDir
+            }
+            if (extra.isNotEmpty()) {
+                files = files + extra
+            }
+        }
+        val insideTrash = TrashManager.isInsideTrash(viewModel.currentPath.toString())
+        if (!insideTrash) {
+            files = files.filterNot { TrashManager.isTrashDirectory(it) }
+        }
         if (!Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat) {
             files = files.filterNot { it.isHidden }
         }
+        return files
+    }
+
+    private fun updateAdapterFileList() {
+        val raw = viewModel.fileListStateful.value ?: return
+        val files = filterDirectoryFiles(raw)
+        adapter.preserveOrder = false
+        adapter.showOpenLocation = false
+        adapter.showOpenInNewTab = isTabBarVisible
         adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching)
     }
 
@@ -886,8 +1469,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun navigateTo(path: Path) {
         collapseSearchView()
-        val state = layoutManager.onSaveInstanceState()
-        viewModel.navigateTo(state!!, path)
+        viewModel.clearSelectedFiles()
+        val wasNonDirectory = viewModel.destination != ExplorerDestination.DIRECTORY
+        if (wasNonDirectory) {
+            viewModel.resetTo(path)
+            val entryIdx = viewModel.currentTrailData?.currentIndex ?: -1
+            viewModel.setDestination(
+                ExplorerDestination.DIRECTORY,
+                canReturnHomeOnBack = true,
+                entryTrailIndex = entryIdx
+            )
+        } else {
+            val state = layoutManager.onSaveInstanceState()
+            viewModel.navigateTo(state!!, path)
+        }
+        syncCurrentTabTitle()
     }
 
     override fun copyPath(path: Path) {
@@ -918,6 +1514,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateOverlayToolbar()
         updateBottomToolbar()
         adapter.pickOptions = pickOptions
+        updateTabBarVisibility()
+        applyDestinationUi()
     }
 
     private fun updateSelectAllMenuItem() {
@@ -987,6 +1585,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
             overlayActionMode.setMenuResource(R.menu.file_list_select)
             val menu = overlayActionMode.menu
+            val allFavorites = FavoritesStore.areAllFavorites(requireContext(), files)
+            menu.findItem(R.id.action_favorite)?.apply {
+                setIcon(
+                    if (allFavorites) {
+                        R.drawable.ic_star_filled_control_normal_24dp
+                    } else {
+                        R.drawable.ic_star_outline_control_normal_24dp
+                    }
+                )
+                setTitle(
+                    if (allFavorites) {
+                        R.string.action_remove_favorite
+                    } else {
+                        R.string.action_add_favorite
+                    }
+                )
+            }
             val isAnyFileReadOnly = files.any { it.path.fileSystem.isReadOnly }
             menu.findItem(R.id.action_cut).isVisible = !isAnyFileReadOnly
             val areAllFilesArchivePaths = files.all { it.path.isArchivePath }
@@ -1033,6 +1648,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_create -> {
                 confirmReplaceFile(viewModel.selectedFiles.single())
+                true
+            }
+            R.id.action_favorite -> {
+                toggleFavoritesForSelection(viewModel.selectedFiles)
                 true
             }
             R.id.action_cut -> {
@@ -1083,12 +1702,280 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.selectFiles(files, false)
     }
 
+    private fun toggleFavoritesForSelection(files: FileItemSet) {
+        if (files.isEmpty()) return
+        val snapshot = files.toList()
+        val added = FavoritesStore.toggleAll(requireContext().applicationContext, snapshot)
+        AppLogStore.logActivity(
+            requireContext(),
+            "FAVORITES",
+            "${if (added) "Added" else "Removed"} ${snapshot.size} favorite(s)",
+            snapshot.joinToString("\n") { it.path.toUserFriendlyString() }
+        )
+        showToast(
+            getQuantityString(
+                if (added) R.plurals.favorites_added_count else R.plurals.favorites_removed_count,
+                snapshot.size,
+                snapshot.size
+            )
+        )
+        viewModel.selectFiles(files, false)
+    }
+
     private fun confirmDeleteFiles(files: FileItemSet) {
-        ConfirmDeleteFilesDialogFragment.show(files, this)
+        val snapshot = files.toList()
+        if (snapshot.isEmpty()) return
+        val appCtx = requireContext().applicationContext
+
+        val missing = mutableListOf<FileItem>()
+        val trashable = mutableListOf<FileItem>()
+        val nonTrashable = fileItemSetOf()
+        for (item in snapshot) {
+            if (item.path.isLinuxPath && !File(item.path.toString()).exists()) {
+                missing += item
+            } else if (TrashManager.canTrash(item)) {
+                trashable += item
+            } else {
+                nonTrashable += item
+            }
+        }
+
+        if (missing.isEmpty() && trashable.isEmpty()) {
+            ConfirmDeleteFilesDialogFragment.show(nonTrashable, this)
+            return
+        }
+
+        // Remember virtual-list membership so Undo restores items cleanly in exact lists.
+        val prevRecentsPaths = viewModel.cachedRecents.mapTo(HashSet()) { it.path }
+        val prevFavoritesPaths = viewModel.cachedFavorites.mapTo(HashSet()) { it.path }
+        val originDest = viewModel.destination
+        val originDirPath = viewModel.currentPath
+        val wasSearching = viewModel.searchState.isSearching
+
+        // Clear selection and remove items from UI IMMEDIATELY (frame 1, 0 ms perceived latency).
+        viewModel.clearSelectedFiles()
+        val instantRemovePaths = HashSet<Path>(missing.size + trashable.size)
+        for (item in missing) instantRemovePaths.add(item.path)
+        for (item in trashable) {
+            instantRemovePaths.add(item.path)
+            optimisticallyHiddenPaths.add(item.path)
+            optimisticallyRestoredItems.remove(item.path)
+        }
+        applyOptimisticRemovalUi(instantRemovePaths)
+
+        if (missing.isNotEmpty()) {
+            AppLogStore.logActivity(
+                appCtx,
+                "DELETE",
+                "Removed ${missing.size} stale missing item(s) from view",
+                missing.joinToString("\n") { it.path.toUserFriendlyString() }
+            )
+        }
+
+        if (trashable.isNotEmpty()) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result = TrashManager.moveToTrash(appCtx, trashable)
+                for (item in trashable) {
+                    optimisticallyHiddenPaths.remove(item.path)
+                }
+                val movedAbsPaths = result.moved.mapTo(HashSet(result.moved.size)) { it.originalPath }
+                val movedOriginals = trashable.filter {
+                    File(it.path.toString()).absolutePath in movedAbsPaths
+                }
+                val failedOriginals = trashable.filter {
+                    val f = File(it.path.toString())
+                    f.absolutePath !in movedAbsPaths && f.exists()
+                }
+                if (failedOriginals.isNotEmpty()) {
+                    applyOptimisticRestoreUi(
+                        items = failedOriginals,
+                        prevRecentsPaths = prevRecentsPaths,
+                        prevFavoritesPaths = prevFavoritesPaths,
+                        originDest = originDest,
+                        originDirPath = originDirPath,
+                        wasSearching = wasSearching
+                    )
+                    AppLogStore.logError(
+                        appCtx,
+                        "DELETE",
+                        "Failed to trash ${failedOriginals.size} item(s): " +
+                            failedOriginals.joinToString(", ") { it.path.toString() }
+                    )
+                    showToast(R.string.file_delete_error_generic)
+                } else if (result.failedNames.isNotEmpty()) {
+                    showToast(R.string.file_delete_error_generic)
+                }
+
+                if (result.moved.isNotEmpty()) {
+                    val msg = if (result.moved.size == 1) {
+                        getString(R.string.trash_moved_single, result.moved[0].displayName)
+                    } else {
+                        getQuantityString(
+                            R.plurals.trash_moved_multiple,
+                            result.moved.size,
+                            result.moved.size
+                        )
+                    }
+                    updateUndoPillMargins()
+                    trashUndoPillController.show(msg, result.moved) { undone ->
+                        // Instant optimistic Undo on frame 1 (0 ms perceived latency).
+                        for (item in movedOriginals) {
+                            optimisticallyHiddenPaths.remove(item.path)
+                            optimisticallyRestoredItems[item.path] = item
+                        }
+                        applyOptimisticRestoreUi(
+                            items = movedOriginals,
+                            prevRecentsPaths = prevRecentsPaths,
+                            prevFavoritesPaths = prevFavoritesPaths,
+                            originDest = originDest,
+                            originDirPath = originDirPath,
+                            wasSearching = wasSearching
+                        )
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            val restored = TrashManager.restore(appCtx, undone)
+                            for (item in movedOriginals) {
+                                optimisticallyRestoredItems.remove(item.path)
+                            }
+                            if (restored > 0) {
+                                showToast(
+                                    getQuantityString(
+                                        R.plurals.trash_restored_format,
+                                        restored,
+                                        restored
+                                    )
+                                )
+                            }
+                            // For DIRECTORY reload silently from filesystem; for RECENTS/FAVORITES
+                            // keep optimistic cache so slow MediaStore re-indexing never flickers items out.
+                            if (viewModel.destination == ExplorerDestination.DIRECTORY ||
+                                (viewModel.destination == ExplorerDestination.HOME &&
+                                    viewModel.searchState.isSearching) ||
+                                restored < undone.size
+                            ) {
+                                reloadCurrentDestination(showSpinner = false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (nonTrashable.isNotEmpty()) {
+            ConfirmDeleteFilesDialogFragment.show(nonTrashable, this)
+        }
+    }
+
+    private fun applyOptimisticRemovalUi(paths: Set<Path>) {
+        if (paths.isEmpty()) return
+        if (viewModel.cachedRecents.isNotEmpty()) {
+            val updatedRecents = viewModel.cachedRecents.filterNot { it.path in paths }
+            if (updatedRecents.size != viewModel.cachedRecents.size) {
+                viewModel.cachedRecents = updatedRecents
+                homeController.setRecents(updatedRecents)
+            }
+        }
+        if (viewModel.cachedFavorites.isNotEmpty()) {
+            val updatedFavs = viewModel.cachedFavorites.filterNot { it.path in paths }
+            if (updatedFavs.size != viewModel.cachedFavorites.size) {
+                viewModel.cachedFavorites = updatedFavs
+            }
+        }
+        viewModel.lastDirectoryFiles?.let { cachedDir ->
+            val updatedDir = cachedDir.filterNot { it.path in paths }
+            if (updatedDir.size != cachedDir.size) {
+                viewModel.lastDirectoryFiles = updatedDir
+            }
+        }
+        val dest = viewModel.destination
+        val showingAdapter = dest == ExplorerDestination.DIRECTORY ||
+            dest == ExplorerDestination.RECENTS ||
+            dest == ExplorerDestination.FAVORITES ||
+            (dest == ExplorerDestination.HOME && viewModel.searchState.isSearching)
+        if (showingAdapter) {
+            val remaining = adapter.removeItemsByPaths(paths)
+            binding.toolbar.subtitle = getSubtitle(remaining)
+            binding.emptyView.isVisible = remaining.isEmpty() && !binding.progress.isVisible
+        }
+    }
+
+    private fun applyOptimisticRestoreUi(
+        items: List<FileItem>,
+        prevRecentsPaths: Set<Path>,
+        prevFavoritesPaths: Set<Path>,
+        originDest: ExplorerDestination,
+        originDirPath: Path,
+        wasSearching: Boolean
+    ) {
+        if (items.isEmpty()) return
+        val toRecents = items.filter { originDest == ExplorerDestination.RECENTS || it.path in prevRecentsPaths }
+        if (toRecents.isNotEmpty()) {
+            val existing = viewModel.cachedRecents.mapTo(HashSet()) { it.path }
+            val add = toRecents.filter { it.path !in existing }
+            if (add.isNotEmpty()) {
+                val merged = (viewModel.cachedRecents + add)
+                    .sortedByDescending { it.attributes.lastModifiedTime().toMillis() }
+                viewModel.cachedRecents = merged
+                homeController.setRecents(merged)
+            }
+        }
+        val toFavorites = items.filter { originDest == ExplorerDestination.FAVORITES || it.path in prevFavoritesPaths }
+        if (toFavorites.isNotEmpty()) {
+            val existing = viewModel.cachedFavorites.mapTo(HashSet()) { it.path }
+            val add = toFavorites.filter { it.path !in existing }
+            if (add.isNotEmpty()) {
+                viewModel.cachedFavorites = viewModel.cachedFavorites + add
+            }
+        }
+        val cachedDirPath = viewModel.lastDirectoryPath
+        val cachedDir = viewModel.lastDirectoryFiles
+        if (cachedDirPath != null && cachedDir != null) {
+            val existing = cachedDir.mapTo(HashSet()) { it.path }
+            val add = items.filter { it.path.parent == cachedDirPath && it.path !in existing }
+            if (add.isNotEmpty()) {
+                viewModel.lastDirectoryFiles = cachedDir + add
+            }
+        }
+        val curDest = viewModel.destination
+        val itemsForCurrentView = when {
+            curDest == ExplorerDestination.RECENTS -> {
+                val q = if (viewModel.isSearchViewExpanded) viewModel.searchViewQuery.trim() else ""
+                toRecents.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+            }
+            curDest == ExplorerDestination.FAVORITES -> {
+                val q = if (viewModel.isSearchViewExpanded) viewModel.searchViewQuery.trim() else ""
+                toFavorites.filter { q.isEmpty() || it.name.contains(q, ignoreCase = true) }
+            }
+            curDest == ExplorerDestination.DIRECTORY && viewModel.searchState.isSearching && wasSearching ->
+                items
+            curDest == ExplorerDestination.DIRECTORY && !viewModel.searchState.isSearching -> {
+                val curPath = viewModel.currentPath
+                val showHidden = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
+                items.filter {
+                    (it.path.parent == curPath || (originDest == ExplorerDestination.DIRECTORY && curPath == originDirPath && it.path.parent == originDirPath)) &&
+                        (showHidden || !it.isHidden)
+                }
+            }
+            curDest == ExplorerDestination.HOME && viewModel.searchState.isSearching && wasSearching ->
+                items
+            else -> emptyList()
+        }
+        if (itemsForCurrentView.isNotEmpty()) {
+            val nowList = adapter.insertItemsOptimistically(itemsForCurrentView)
+            binding.toolbar.subtitle = getSubtitle(nowList)
+            binding.emptyView.isVisible = nowList.isEmpty() && !binding.progress.isVisible
+        }
     }
 
     override fun deleteFiles(files: FileItemSet) {
-        FileJobService.delete(makePathListForJob(files), requireContext())
+        val paths = makePathListForJob(files)
+        AppLogStore.logActivity(
+            requireContext(),
+            "DELETE",
+            "Permanent delete job (${paths.size} item(s))",
+            paths.joinToString("\n") { it.toUserFriendlyString() }
+        )
+        FileJobService.delete(paths, requireContext())
+        applyOptimisticRemovalUi(paths.toHashSet())
         viewModel.selectFiles(files, false)
     }
 
@@ -1109,8 +1996,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         password: String?
     ) {
         val archiveFile = viewModel.currentPath.resolve(name)
+        val sourcePaths = makePathListForJob(files)
+        AppLogStore.logActivity(
+            requireContext(),
+            "ARCHIVE",
+            "Create archive: ${archiveFile.toUserFriendlyString()} (${sourcePaths.size} item(s))",
+            sourcePaths.joinToString("\n") { it.toUserFriendlyString() }
+        )
         FileJobService.archive(
-            makePathListForJob(files), archiveFile, format, filter, password, requireContext()
+            sourcePaths, archiveFile, format, filter, password, requireContext()
         )
         viewModel.selectFiles(files, false)
     }
@@ -1135,23 +2029,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             val menu = bottomActionMode.menu
             when (pickOptions.mode) {
                 PickOptions.Mode.CREATE_FILE -> {
-                    bottomActionMode.title = null
-                    binding.bottomCreateFileNameEdit.isVisible = true
+                    val isInDirectory = viewModel.destination == ExplorerDestination.DIRECTORY
                     val createMenuItem = menu.findItem(R.id.action_create)
-                    binding.bottomCreateFileNameEdit.setOnEditorConfirmActionListener {
-                        onBottomActionModeMenuItemClicked(createMenuItem)
-                    }
-                    if (!viewModel.isCreateFileNameEditInitialized) {
-                        val fileName = pickOptions.fileName!!
-                        binding.bottomCreateFileNameEdit.setText(fileName)
-                        binding.bottomCreateFileNameEdit.setSelection(
-                            0, fileName.asFileName().baseName.length
-                        )
-                        binding.bottomCreateFileNameEdit.requestFocus()
-                        viewModel.isCreateFileNameEditInitialized = true
-                    }
                     menu.findItem(R.id.action_open).isVisible = false
-                    createMenuItem.isVisible = true
+                    if (!isInDirectory) {
+                        bottomActionMode.title = getString(R.string.pick_choose_folder_hint)
+                        binding.bottomCreateFileNameEdit.isVisible = false
+                        createMenuItem.isVisible = false
+                    } else {
+                        bottomActionMode.title = null
+                        binding.bottomCreateFileNameEdit.isVisible = true
+                        binding.bottomCreateFileNameEdit.setOnEditorConfirmActionListener {
+                            onBottomActionModeMenuItemClicked(createMenuItem)
+                        }
+                        if (!viewModel.isCreateFileNameEditInitialized) {
+                            val fileName = pickOptions.fileName!!
+                            binding.bottomCreateFileNameEdit.setText(fileName)
+                            binding.bottomCreateFileNameEdit.setSelection(
+                                0, fileName.asFileName().baseName.length
+                            )
+                            viewModel.isCreateFileNameEditInitialized = true
+                        }
+                        createMenuItem.isVisible = true
+                    }
                 }
                 PickOptions.Mode.OPEN_DIRECTORY -> {
                     val path = viewModel.currentPath
@@ -1198,7 +2098,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 .setTitle(
                     if (areAllFilesArchivePaths) R.string.file_list_paste_action_extract_here else R.string.paste
                 )
-                .isEnabled = !isCurrentPathReadOnly
+                .isEnabled = viewModel.destination == ExplorerDestination.DIRECTORY &&
+                !isCurrentPathReadOnly
         }
         if (!bottomActionMode.isActive) {
             bottomActionMode.start(object : ToolbarActionMode.Callback {
@@ -1266,14 +2167,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun pasteFiles(targetDirectory: Path) {
         val pasteState = viewModel.pasteState
-        if (viewModel.pasteState.copy) {
-            FileJobService.copy(
-                makePathListForJob(pasteState.files), targetDirectory, requireContext()
-            )
+        val sourcePaths = makePathListForJob(pasteState.files)
+        val isCopy = viewModel.pasteState.copy
+        AppLogStore.logActivity(
+            requireContext(),
+            if (isCopy) "COPY" else "MOVE",
+            "${if (isCopy) "Copy" else "Move"} ${sourcePaths.size} item(s) -> ${targetDirectory.toUserFriendlyString()}",
+            sourcePaths.joinToString("\n") { it.toUserFriendlyString() }
+        )
+        if (isCopy) {
+            FileJobService.copy(sourcePaths, targetDirectory, requireContext())
         } else {
-            FileJobService.move(
-                makePathListForJob(pasteState.files), targetDirectory, requireContext()
-            )
+            FileJobService.move(sourcePaths, targetDirectory, requireContext())
         }
         viewModel.clearPasteState()
     }
@@ -1357,46 +2262,129 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         openFileWithIntent(file, true)
     }
 
+    override fun toggleFavorite(file: FileItem) {
+        val added = FavoritesStore.toggle(requireContext().applicationContext, file)
+        AppLogStore.logActivity(
+            requireContext(),
+            "FAVORITES",
+            "${if (added) "Added" else "Removed"} favorite: ${file.path.toUserFriendlyString()}"
+        )
+        showToast(if (added) R.string.favorite_added else R.string.favorite_removed)
+    }
+
+    override fun openInNewTab(file: FileItem) {
+        if (!file.attributes.isDirectory) return
+        val opened = viewModel.openNewTab(
+            destination = ExplorerDestination.DIRECTORY,
+            path = file.path,
+            title = file.name,
+            currentScrollState = layoutManager.onSaveInstanceState(),
+            canReturnHome = false
+        )
+        if (!opened) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+        }
+    }
+
+    override fun openFileLocation(file: FileItem) {
+        val parent = file.path.parent ?: return
+        val originDest = viewModel.destination
+        pendingHighlightPath = file.path
+        AppLogStore.logActivity(
+            requireContext(),
+            "DIR",
+            "Open containing folder: ${parent.toUserFriendlyString()} (highlight=${file.path.toUserFriendlyString()})"
+        )
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        if (originDest == ExplorerDestination.RECENTS || originDest == ExplorerDestination.FAVORITES) {
+            viewModel.resetTo(parent)
+            val entryIdx = viewModel.currentTrailData?.currentIndex ?: -1
+            viewModel.setDestination(
+                ExplorerDestination.DIRECTORY,
+                canReturnHomeOnBack = true,
+                entryTrailIndex = entryIdx,
+                returnDestination = originDest,
+                returnToCallerOnBack = false
+            )
+            syncCurrentTabTitle()
+        } else {
+            navigateTo(parent)
+        }
+    }
+
     private fun openFileWithIntent(file: FileItem, withChooser: Boolean) {
+        val ctx = requireContext()
         val path = file.path
         val mimeType = file.mimeType
+        AppLogStore.logActivity(
+            ctx,
+            "OPEN",
+            "Open file (${mimeType.value}${if (withChooser) ", chooser" else ""}): ${path.toUserFriendlyString()}"
+        )
         if (path.isArchivePath) {
-            FileJobService.open(path, mimeType, withChooser, requireContext())
-        } else if (mimeType == MimeType.PDF && !withChooser &&
-            Settings.USE_BUILT_IN_PDF_VIEWER.valueCompat
-        ) {
+            FileJobService.open(path, mimeType, withChooser, ctx)
+            return
+        }
+        val rule = if (withChooser) {
+            DefaultAppRule.AlwaysAsk
+        } else {
+            DefaultAppsStore.resolveRule(ctx, mimeType, file.extension)
+        }
+        val useBuiltInPdf = mimeType == MimeType.PDF &&
+            (rule == DefaultAppRule.BuiltIn ||
+                (rule == DefaultAppRule.Default && Settings.USE_BUILT_IN_PDF_VIEWER.valueCompat))
+        if (useBuiltInPdf) {
             val intent = com.masticshell.android.files.viewer.pdf.PdfViewerContract
                 .createLaunchIntent(
-                    context = requireContext(),
+                    context = ctx,
                     uri = path.fileProviderUri,
                     displayName = file.name,
                     displayPath = path.toUserFriendlyString(),
                     fileSize = file.attributes.size()
                 )
             startActivitySafe(intent)
-        } else {
-            val intent = path.fileProviderUri.createViewIntent(mimeType)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                .apply {
-                    if (mimeType != MimeType.PDF) {
-                        extraPath = path
-                    }
-                    maybeAddImageViewerActivityExtras(this, path, mimeType)
-                }
-                .let {
-                    if (withChooser) {
-                        it.withChooser(
-                            EditFileActivity::class.createIntent()
-                                .putArgs(EditFileActivity.Args(path, mimeType)),
-                            OpenFileAsDialogActivity::class.createIntent()
-                                .putArgs(OpenFileAsDialogFragment.Args(path))
-                        )
-                    } else {
-                        it
-                    }
-                }
-            startActivitySafe(intent)
+            return
         }
+        val effectiveChooser = withChooser || rule == DefaultAppRule.AlwaysAsk
+        val intent = path.fileProviderUri.createViewIntent(mimeType)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            .apply {
+                if (mimeType != MimeType.PDF) {
+                    extraPath = path
+                }
+                maybeAddImageViewerActivityExtras(this, path, mimeType)
+                when (rule) {
+                    DefaultAppRule.BuiltIn -> {
+                        when (DefaultAppCategory.fromMimeAndExt(mimeType, file.extension)) {
+                            DefaultAppCategory.IMAGES ->
+                                setClass(ctx, ImageViewerActivity::class.java)
+                            DefaultAppCategory.TEXT ->
+                                setClass(ctx, TextEditorActivity::class.java)
+                            else -> {}
+                        }
+                    }
+                    is DefaultAppRule.ExternalApp -> {
+                        if (DefaultAppsStore.isComponentInstalled(ctx, rule)) {
+                            component = ComponentName(rule.packageName, rule.activityName)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            .let {
+                if (effectiveChooser) {
+                    it.withChooser(
+                        EditFileActivity::class.createIntent()
+                            .putArgs(EditFileActivity.Args(path, mimeType)),
+                        OpenFileAsDialogActivity::class.createIntent()
+                            .putArgs(OpenFileAsDialogFragment.Args(path))
+                    )
+                } else {
+                    it
+                }
+            }
+        startActivitySafe(intent)
     }
 
     private fun maybeAddImageViewerActivityExtras(intent: Intent, path: Path, mimeType: MimeType) {
@@ -1453,6 +2441,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun renameFile(file: FileItem, newName: String) {
+        AppLogStore.logActivity(
+            requireContext(),
+            "RENAME",
+            "${file.path.toUserFriendlyString()} -> $newName"
+        )
         FileJobService.rename(file.path, newName, requireContext())
         viewModel.selectFile(file, false)
     }
@@ -1544,6 +2537,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun createFile(name: String) {
         val path = currentPath.resolve(name)
+        AppLogStore.logActivity(requireContext(), "CREATE", "Create file: ${path.toUserFriendlyString()}")
         FileJobService.create(path, false, requireContext())
     }
 
@@ -1553,15 +2547,78 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun createDirectory(name: String) {
         val path = currentPath.resolve(name)
+        AppLogStore.logActivity(requireContext(), "CREATE", "Create folder: ${path.toUserFriendlyString()}")
         FileJobService.create(path, true, requireContext())
     }
 
     override val currentPath: Path
         get() = viewModel.currentPath
 
+    override val currentDestination: ExplorerDestination
+        get() = viewModel.destination
+
     override fun navigateToRoot(path: Path) {
         collapseSearchView()
+        viewModel.clearSelectedFiles()
         viewModel.resetTo(path)
+        val entryIdx = viewModel.currentTrailData?.currentIndex ?: -1
+        viewModel.setDestination(
+            ExplorerDestination.DIRECTORY,
+            canReturnHomeOnBack = Settings.START_ON_HOME.valueCompat,
+            entryTrailIndex = entryIdx,
+            clearReturnDestination = true,
+            returnToCallerOnBack = false
+        )
+        syncCurrentTabTitle()
+    }
+
+    override fun navigateToHome() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.setDestination(
+            ExplorerDestination.HOME,
+            canReturnHomeOnBack = false,
+            entryTrailIndex = -1,
+            clearReturnDestination = true,
+            returnToCallerOnBack = false
+        )
+        syncCurrentTabTitle()
+    }
+
+    private fun navigateToRecents() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.setDestination(
+            ExplorerDestination.RECENTS,
+            canReturnHomeOnBack = true,
+            clearReturnDestination = true,
+            returnToCallerOnBack = false
+        )
+        syncCurrentTabTitle()
+    }
+
+    override fun navigateToFavorites() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.setDestination(
+            ExplorerDestination.FAVORITES,
+            canReturnHomeOnBack = true,
+            clearReturnDestination = true,
+            returnToCallerOnBack = false
+        )
+        syncCurrentTabTitle()
+    }
+
+    override fun navigateToTrash() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.setDestination(
+            ExplorerDestination.TRASH,
+            canReturnHomeOnBack = true,
+            clearReturnDestination = true,
+            returnToCallerOnBack = false
+        )
+        syncCurrentTabTitle()
     }
 
     override fun navigateToDefaultRoot() {
@@ -1572,8 +2629,636 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.currentPathLiveData.observe(owner, observer)
     }
 
+    override fun observeCurrentDestination(
+        owner: LifecycleOwner,
+        observer: (ExplorerDestination) -> Unit
+    ) {
+        viewModel.destinationLiveData.observe(owner, observer)
+    }
+
     override fun closeNavigationDrawer() {
         binding.drawerLayout?.closeDrawer(GravityCompat.START)
+    }
+
+    fun handleExternalIntent(intent: Intent) {
+        if (intent.getBooleanExtra(FileListActivity.EXTRA_OPEN_TRANSFERS, false)) {
+            FileJobsDialog.show(requireContext(), viewLifecycleOwner)
+            return
+        }
+        val requestedDest = intent.getStringExtra(FileListActivity.EXTRA_DESTINATION)
+            ?.let { runCatching { ExplorerDestination.valueOf(it) }.getOrNull() }
+        when (requestedDest) {
+            ExplorerDestination.HOME -> navigateToHome()
+            ExplorerDestination.RECENTS -> navigateToRecents()
+            ExplorerDestination.FAVORITES -> navigateToFavorites()
+            ExplorerDestination.TRASH -> navigateToTrash()
+            ExplorerDestination.DIRECTORY, null -> {
+                val path = intent.extraPath
+                if (path != null) {
+                    pendingHighlightPath =
+                        intent.getStringExtra(FileListActivity.EXTRA_HIGHLIGHT_PATH)
+                            ?.let { runCatching { Paths.get(java.net.URI.create(it)) }.getOrNull() }
+                    val returnToCaller =
+                        intent.getBooleanExtra(FileListActivity.EXTRA_RETURN_TO_CALLER, false)
+                    collapseSearchView()
+                    viewModel.clearSelectedFiles()
+                    viewModel.resetTo(path)
+                    val entryIdx = viewModel.currentTrailData?.currentIndex ?: -1
+                    viewModel.setDestination(
+                        ExplorerDestination.DIRECTORY,
+                        canReturnHomeOnBack = !returnToCaller && Settings.START_ON_HOME.valueCompat,
+                        entryTrailIndex = entryIdx,
+                        clearReturnDestination = true,
+                        returnToCallerOnBack = returnToCaller
+                    )
+                    syncCurrentTabTitle()
+                }
+            }
+        }
+    }
+
+    private fun onDestinationChanged(destination: ExplorerDestination) {
+        applyDestinationUi()
+        updateBackCallbackEnabled()
+        updateViewSortMenuItems()
+        updateBottomToolbar()
+        syncCurrentTabTitle()
+        when (destination) {
+            ExplorerDestination.HOME -> {
+                homeController.refreshFolders()
+                homeController.refreshStorages()
+                homeController.setFavoriteUris(FavoritesStore.urisLiveData.value.orEmpty())
+                val (count, size) = TrashManager.getSummary(requireContext().applicationContext)
+                homeController.setTrashSummary(count, size)
+                loadRecents(showSpinner = false)
+            }
+            ExplorerDestination.RECENTS -> loadRecents(showSpinner = viewModel.cachedRecents.isEmpty())
+            ExplorerDestination.FAVORITES -> loadFavorites(showSpinner = viewModel.cachedFavorites.isEmpty())
+            ExplorerDestination.TRASH -> refreshTrash()
+            ExplorerDestination.DIRECTORY -> {
+                viewModel.fileListLiveData.value?.let { onFileListChanged(it) }
+            }
+        }
+    }
+
+    private fun applyDestinationUi() {
+        val dest = viewModel.destination
+        val isHomeSearching = dest == ExplorerDestination.HOME && viewModel.searchState.isSearching
+        val showDirectoryLike = dest == ExplorerDestination.DIRECTORY || isHomeSearching
+        val showVirtualList = dest == ExplorerDestination.RECENTS || dest == ExplorerDestination.FAVORITES
+
+        binding.homeBinding.homeSwipeRefreshLayout.isVisible =
+            dest == ExplorerDestination.HOME && !isHomeSearching
+        binding.trashBinding.trashContainer.isVisible = dest == ExplorerDestination.TRASH
+        binding.swipeRefreshLayout.isVisible = showDirectoryLike || showVirtualList
+        binding.breadcrumbLayout.isVisible = dest == ExplorerDestination.DIRECTORY
+        binding.speedDialView.isVisible =
+            dest == ExplorerDestination.DIRECTORY && viewModel.pickOptions == null
+        if (!binding.speedDialView.isVisible) {
+            binding.speedDialView.close()
+        }
+
+        if (dest == ExplorerDestination.HOME && !isHomeSearching) {
+            binding.progress.isVisible = false
+            binding.errorText.isVisible = false
+            binding.emptyView.isVisible = false
+            binding.toolbar.setTitle(R.string.app_name)
+            binding.toolbar.subtitle = null
+        } else if (dest == ExplorerDestination.TRASH) {
+            binding.progress.isVisible = false
+            binding.errorText.isVisible = false
+            binding.emptyView.isVisible = false
+            binding.toolbar.setTitle(R.string.trash_title)
+            val days = Settings.getTrashRetentionDaysValue()
+            trashAdapter.retentionDays = days
+            updateTrashBannerText(days)
+            updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+        } else if (dest == ExplorerDestination.RECENTS) {
+            binding.errorText.isVisible = false
+            binding.toolbar.setTitle(R.string.home_recents_title)
+            updateVirtualFileListView()
+        } else if (dest == ExplorerDestination.FAVORITES) {
+            binding.errorText.isVisible = false
+            binding.toolbar.setTitle(R.string.favorites_title)
+            updateVirtualFileListView()
+        } else {
+            val pickOptions = viewModel.pickOptions
+            if (pickOptions == null) {
+                binding.toolbar.setTitle(R.string.file_list_title)
+            }
+            binding.emptyView.setText(R.string.file_list_empty)
+            if (isHomeSearching) {
+                viewModel.fileListLiveData.value?.let { onFileListChanged(it) }
+            }
+        }
+        updateUndoPillMargins()
+    }
+
+    private fun updateUndoPillMargins() {
+        val d = resources.displayMetrics.density
+        val fabVisible = binding.speedDialView.isVisible
+        val extraBottom = if (fabVisible) (82 * d).roundToInt() else (16 * d).roundToInt()
+        binding.trashUndoPill.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            bottomMargin = lastBottomSystemInsetPx + extraBottom
+        }
+    }
+
+    private fun updateTabBarVisibility() {
+        val visible = isTabBarVisible
+        binding.tabBarContainer.isVisible = visible
+        adapter.showOpenInNewTab = visible &&
+            (viewModel.destination == ExplorerDestination.DIRECTORY ||
+                viewModel.destination == ExplorerDestination.FAVORITES)
+    }
+
+    private fun openNewHomeTab() {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        val defaultPath = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
+        val opened = viewModel.openNewTab(
+            destination = ExplorerDestination.HOME,
+            path = defaultPath,
+            title = getString(R.string.home_title),
+            currentScrollState = layoutManager.onSaveInstanceState(),
+            canReturnHome = false
+        )
+        if (!opened) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+        }
+    }
+
+    private fun onTabSelected(index: Int) {
+        if (index == viewModel.activeTabIndex) return
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        val restored = viewModel.switchTab(index, layoutManager.onSaveInstanceState())
+        if (restored != null && viewModel.destination == ExplorerDestination.DIRECTORY) {
+            layoutManager.onRestoreInstanceState(restored)
+        }
+    }
+
+    private fun onTabClosed(index: Int) {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        val restored = viewModel.closeTab(index)
+        if (restored != null && viewModel.destination == ExplorerDestination.DIRECTORY) {
+            layoutManager.onRestoreInstanceState(restored)
+        }
+    }
+
+    private fun computeTabTitle(dest: ExplorerDestination, path: Path): String = when (dest) {
+        ExplorerDestination.HOME -> getString(R.string.home_title)
+        ExplorerDestination.RECENTS -> getString(R.string.home_recents_title)
+        ExplorerDestination.FAVORITES -> getString(R.string.favorites_title)
+        ExplorerDestination.TRASH -> getString(R.string.trash_title)
+        ExplorerDestination.DIRECTORY -> {
+            val navRoot = NavigationRootMapLiveData.value?.get(path)
+            navRoot?.getName(requireContext()) ?: path.name.ifBlank { "/" }
+        }
+    }
+
+    private fun syncCurrentTabTitle() {
+        if (!viewModel.hasTrail) return
+        viewModel.syncActiveTab(computeTabTitle(viewModel.destination, viewModel.currentPath))
+    }
+
+    private fun canReturnHomeFromDirectory(): Boolean {
+        if (viewModel.activeTabReturnToCaller) return false
+        return (viewModel.pickOptions == null || allowPickOnHome) &&
+            (viewModel.activeTabCanReturnHome || Settings.START_ON_HOME.valueCompat)
+    }
+
+    private fun returnToPreviousDestinationIfSet(): Boolean {
+        return when (viewModel.activeTabReturnDestination) {
+            ExplorerDestination.RECENTS -> {
+                navigateToRecents()
+                true
+            }
+            ExplorerDestination.FAVORITES -> {
+                navigateToFavorites()
+                true
+            }
+            ExplorerDestination.TRASH -> {
+                navigateToTrash()
+                true
+            }
+            ExplorerDestination.HOME -> {
+                navigateToHome()
+                true
+            }
+            else -> false
+        }
+    }
+
+    private fun updateBackCallbackEnabled() {
+        val cb = navigationBackCallback ?: return
+        if (isSearchActive()) {
+            cb.isEnabled = true
+            return
+        }
+        cb.isEnabled = when (viewModel.destination) {
+            ExplorerDestination.HOME -> false
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH -> true
+            ExplorerDestination.DIRECTORY ->
+                viewModel.canNavigateUpWithinTab ||
+                    viewModel.activeTabReturnDestination != null ||
+                    canReturnHomeFromDirectory()
+        }
+    }
+
+    private fun handleNavigationBack() {
+        if (isSearchActive()) {
+            if (isImeVisible()) {
+                // 1st Back: close soft keyboard only, keeping search bar & filtered results active.
+                hideSoftKeyboard()
+            } else {
+                // 2nd Back: close search and restore the same folder unfiltered immediately.
+                collapseSearchView()
+            }
+            return
+        }
+        when (viewModel.destination) {
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH ->
+                navigateToHome()
+            ExplorerDestination.DIRECTORY -> {
+                if (!viewModel.navigateUpSafely(respectEntryPoint = true)) {
+                    if (!returnToPreviousDestinationIfSet() && canReturnHomeFromDirectory()) {
+                        navigateToHome()
+                    }
+                }
+            }
+            ExplorerDestination.HOME -> {}
+        }
+    }
+
+    fun handleTvKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_MENU -> {
+                if (overlayActionMode.isActive) {
+                    showOverlayMoreOptionsDialog()
+                } else {
+                    showMoreOptionsDialog()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                val drawer = binding.drawerLayout ?: return false
+                if (drawer.isDrawerOpen(GravityCompat.START)) return false
+                val focused = activity?.currentFocus ?: return false
+                if (focused is EditText) return false
+                if (isDescendantOf(focused, binding.homeBinding.homeRecentsRecyclerView) ||
+                    isDescendantOf(focused, binding.tabBarRecyclerView) ||
+                    isDescendantOf(focused, binding.breadcrumbLayout)
+                ) {
+                    return false
+                }
+                if (focused.focusSearch(View.FOCUS_LEFT) == null) {
+                    drawer.openDrawer(GravityCompat.START)
+                    true
+                } else {
+                    false
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun isDescendantOf(view: View, ancestor: View): Boolean {
+        var cur: View? = view
+        while (cur != null) {
+            if (cur === ancestor) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    private fun reloadCurrentDestination(showSpinner: Boolean) {
+        when (viewModel.destination) {
+            ExplorerDestination.HOME -> {
+                if (viewModel.searchState.isSearching) {
+                    viewModel.reload()
+                } else {
+                    loadRecents(showSpinner)
+                    homeController.refreshFolders()
+                    homeController.refreshStorages()
+                }
+            }
+            ExplorerDestination.RECENTS -> loadRecents(showSpinner)
+            ExplorerDestination.FAVORITES -> loadFavorites(showSpinner)
+            ExplorerDestination.TRASH -> refreshTrash()
+            ExplorerDestination.DIRECTORY -> viewModel.reload()
+        }
+    }
+
+    private fun loadRecents(showSpinner: Boolean) {
+        recentsJob?.cancel()
+        val appCtx = requireContext().applicationContext
+        if (showSpinner && viewModel.destination == ExplorerDestination.HOME) {
+            homeController.setRefreshing(true)
+        } else if (showSpinner && viewModel.destination == ExplorerDestination.RECENTS) {
+            binding.progress.isVisible = viewModel.cachedRecents.isEmpty()
+            binding.swipeRefreshLayout.isRefreshing = viewModel.cachedRecents.isNotEmpty()
+        }
+        recentsJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = RecentFilesLoader.load(appCtx, RecentFilesLoader.MAX_RECENTS)
+            val pick = viewModel.pickOptions
+            val mimeFiltered = if (pick != null && pick.mode == PickOptions.Mode.OPEN_FILE &&
+                pick.mimeTypes.isNotEmpty()
+            ) {
+                loaded.filter { item -> pick.mimeTypes.any { it.match(item.mimeType) } }
+            } else {
+                loaded
+            }
+            val visibleRecents = if (optimisticallyHiddenPaths.isNotEmpty()) {
+                mimeFiltered.filterNot { it.path in optimisticallyHiddenPaths }
+            } else {
+                mimeFiltered
+            }
+            viewModel.cachedRecents = visibleRecents
+            homeController.setRefreshing(false)
+            homeController.setRecents(visibleRecents)
+            if (viewModel.destination == ExplorerDestination.RECENTS) {
+                binding.progress.isVisible = false
+                binding.swipeRefreshLayout.isRefreshing = false
+                updateVirtualFileListView()
+            }
+        }
+    }
+
+    private fun loadFavorites(showSpinner: Boolean) {
+        favoritesJob?.cancel()
+        val appCtx = requireContext().applicationContext
+        if (showSpinner && viewModel.destination == ExplorerDestination.FAVORITES) {
+            binding.progress.isVisible = viewModel.cachedFavorites.isEmpty()
+            binding.swipeRefreshLayout.isRefreshing = viewModel.cachedFavorites.isNotEmpty()
+        }
+        favoritesJob = viewLifecycleOwner.lifecycleScope.launch {
+            val trashed = TrashManager.getTrashedOriginalPaths(appCtx)
+            val loaded = FavoritesStore.loadFileItems(appCtx, trashed)
+            viewModel.cachedFavorites = if (optimisticallyHiddenPaths.isNotEmpty()) {
+                loaded.filterNot { it.path in optimisticallyHiddenPaths }
+            } else {
+                loaded
+            }
+            if (viewModel.destination == ExplorerDestination.FAVORITES) {
+                binding.progress.isVisible = false
+                binding.swipeRefreshLayout.isRefreshing = false
+                updateVirtualFileListView()
+            }
+        }
+    }
+
+    private fun updateVirtualFileListView() {
+        val dest = viewModel.destination
+        if (dest != ExplorerDestination.RECENTS && dest != ExplorerDestination.FAVORITES) return
+        val rawBase = if (dest == ExplorerDestination.RECENTS) {
+            viewModel.cachedRecents
+        } else {
+            viewModel.cachedFavorites
+        }
+        val base = if (optimisticallyHiddenPaths.isNotEmpty()) {
+            rawBase.filterNot { it.path in optimisticallyHiddenPaths }
+        } else {
+            rawBase
+        }
+        val query = if (viewModel.isSearchViewExpanded) viewModel.searchViewQuery.trim() else ""
+        val filtered = if (query.isNotEmpty()) {
+            base.filter { it.name.contains(query, ignoreCase = true) }
+        } else {
+            base
+        }
+        adapter.preserveOrder = dest == ExplorerDestination.RECENTS
+        adapter.showOpenLocation = true
+        adapter.showOpenInNewTab = dest == ExplorerDestination.FAVORITES && isTabBarVisible
+        adapter.replaceListAndIsSearching(filtered, false)
+        binding.toolbar.subtitle = getSubtitle(filtered)
+        binding.emptyView.setText(
+            if (dest == ExplorerDestination.RECENTS) R.string.home_recents_empty
+            else R.string.favorites_empty
+        )
+        binding.emptyView.isVisible = filtered.isEmpty() && !binding.progress.isVisible
+    }
+
+    private fun refreshTrash() {
+        trashRefreshJob?.cancel()
+        val appCtx = requireContext().applicationContext
+        trashRefreshJob = viewLifecycleOwner.lifecycleScope.launch {
+            val items = TrashManager.refreshExisting(appCtx)
+            if (viewModel.destination == ExplorerDestination.TRASH) {
+                updateTrashListUi(items)
+            }
+        }
+    }
+
+    private fun updateTrashBannerText(retentionDays: Int) {
+        binding.trashBinding.trashBannerText.text = if (retentionDays <= 0) {
+            getString(R.string.trash_retention_never_banner)
+        } else {
+            getString(R.string.trash_retention_banner_format, retentionDays)
+        }
+    }
+
+    private fun updateTrashListUi(allEntries: List<TrashEntry>) {
+        val visibleAll = if (optimisticallyHiddenTrashIds.isNotEmpty()) {
+            allEntries.filterNot { it.id in optimisticallyHiddenTrashIds }
+        } else {
+            allEntries
+        }
+        val query = if (viewModel.isSearchViewExpanded) viewModel.searchViewQuery.trim() else ""
+        val filtered = if (query.isNotEmpty()) {
+            visibleAll.filter { it.displayName.contains(query, ignoreCase = true) }
+        } else {
+            visibleAll
+        }
+        trashAdapter.submitList(filtered)
+        binding.trashBinding.emptyTrashButton.isVisible = visibleAll.isNotEmpty()
+        binding.trashBinding.trashEmptyView.isVisible = filtered.isEmpty()
+        binding.trashBinding.trashRecyclerView.isVisible = filtered.isNotEmpty()
+        if (viewModel.destination == ExplorerDestination.TRASH) {
+            binding.toolbar.subtitle = if (visibleAll.isEmpty()) {
+                getString(R.string.empty)
+            } else {
+                val totalSize = visibleAll.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                val sizeStr = totalSize.asFileSize().formatHumanReadable(requireContext())
+                getQuantityString(R.plurals.home_trash_subtitle_format, visibleAll.size, visibleAll.size, sizeStr)
+            }
+        }
+    }
+
+    private fun showTrashItemSheet(entry: TrashEntry) {
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(entry.displayName)
+            .subtitle(entry.originalParent)
+            .group {
+                action(
+                    titleRes = R.string.trash_restore,
+                    iconRes = R.drawable.ic_restore_white_24dp,
+                    onClick = { restoreTrashEntry(entry) }
+                )
+                action(
+                    titleRes = R.string.trash_delete_forever,
+                    iconRes = R.drawable.ic_trash_white_24dp,
+                    onClick = { confirmDeleteTrashForever(entry) }
+                )
+            }
+            .show()
+    }
+
+    private fun restoreTrashEntry(entry: TrashEntry) {
+        val appCtx = requireContext().applicationContext
+        optimisticallyHiddenTrashIds += entry.id
+        updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val restored = TrashManager.restore(appCtx, listOf(entry))
+                if (restored > 0) {
+                    showToast(getQuantityString(R.plurals.trash_restored_format, restored, restored))
+                }
+            } finally {
+                optimisticallyHiddenTrashIds.remove(entry.id)
+                if (viewModel.destination == ExplorerDestination.TRASH) {
+                    updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteTrashForever(entry: TrashEntry) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.trash_delete_forever_confirm_title)
+            .setMessage(getString(R.string.trash_delete_forever_confirm_message, entry.displayName))
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                val appCtx = requireContext().applicationContext
+                optimisticallyHiddenTrashIds += entry.id
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        TrashManager.deletePermanently(appCtx, listOf(entry))
+                        showToast(R.string.trash_deleted_forever)
+                    } finally {
+                        optimisticallyHiddenTrashIds.remove(entry.id)
+                        if (viewModel.destination == ExplorerDestination.TRASH) {
+                            updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun confirmEmptyTrash() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.trash_empty_confirm_title)
+            .setMessage(R.string.trash_empty_confirm_message)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.trash_empty_action) { _, _ ->
+                val appCtx = requireContext().applicationContext
+                val snapshotIds = TrashManager.entriesLiveData.value.orEmpty().map { it.id }
+                optimisticallyHiddenTrashIds.addAll(snapshotIds)
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        TrashManager.emptyTrash(appCtx)
+                        showToast(R.string.trash_emptied)
+                    } finally {
+                        optimisticallyHiddenTrashIds.removeAll(snapshotIds.toSet())
+                        if (viewModel.destination == ExplorerDestination.TRASH) {
+                            updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+                        }
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun showHomeMoreOptionsDialog() {
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(R.string.home_title)
+            .group {
+                action(
+                    titleRes = R.string.refresh,
+                    iconRes = R.drawable.reset_icon_white_24dp,
+                    onClick = { refresh() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_navigate_to,
+                    iconRes = R.drawable.directory_icon_white_24dp,
+                    onClick = { showNavigateToPathDialog() }
+                )
+                action(
+                    titleRes = R.string.storage_analyzer_title,
+                    iconRes = R.drawable.ic_storage_donut_white_24dp,
+                    onClick = {
+                        startActivitySafe(StorageAnalyzerActivity.createIntent(requireContext()))
+                    }
+                )
+                action(
+                    titleRes = R.string.extra_features_title,
+                    iconRes = R.drawable.ic_extras_white_24dp,
+                    onClick = { startActivitySafe(ExtraFeaturesActivity::class.createIntent()) }
+                )
+                action(
+                    titleRes = R.string.navigation_settings,
+                    iconRes = R.drawable.settings_icon_white_24dp,
+                    onClick = { startActivitySafe(SettingsActivity::class.createIntent()) }
+                )
+            }
+            .show()
+    }
+
+    private fun showVirtualListMoreOptionsDialog() {
+        val titleRes = if (viewModel.destination == ExplorerDestination.RECENTS) {
+            R.string.home_recents_title
+        } else {
+            R.string.favorites_title
+        }
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(titleRes)
+            .subtitle(binding.toolbar.subtitle)
+            .group {
+                action(
+                    titleRes = R.string.refresh,
+                    iconRes = R.drawable.reset_icon_white_24dp,
+                    onClick = { refresh() }
+                )
+                if (adapter.itemCount > 0) {
+                    action(
+                        titleRes = R.string.select_all,
+                        iconRes = R.drawable.ic_pdf_select_all_24dp,
+                        onClick = { selectAllFiles() }
+                    )
+                }
+            }
+            .show()
+    }
+
+    private fun showTrashMoreOptionsDialog() {
+        val hasItems = !TrashManager.entriesLiveData.value.isNullOrEmpty()
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(R.string.trash_title)
+            .subtitle(binding.toolbar.subtitle)
+            .group {
+                action(
+                    titleRes = R.string.refresh,
+                    iconRes = R.drawable.reset_icon_white_24dp,
+                    onClick = { refreshTrash() }
+                )
+                if (hasItems) {
+                    action(
+                        titleRes = R.string.trash_empty_action,
+                        iconRes = R.drawable.ic_trash_white_24dp,
+                        onClick = { confirmEmptyTrash() }
+                    )
+                }
+                action(
+                    titleRes = R.string.navigation_settings,
+                    iconRes = R.drawable.settings_icon_white_24dp,
+                    onClick = { startActivitySafe(SettingsActivity::class.createIntent()) }
+                )
+            }
+            .show()
     }
 
     private fun ensureStorageAccess() {
@@ -1775,13 +3460,19 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val appBarLayout: CoordinatorAppBarLayout,
         val toolbar: Toolbar,
         val overlayToolbar: Toolbar,
+        val tabBarContainer: View,
+        val tabBarRecyclerView: RecyclerView,
+        val newTabButton: View,
         val breadcrumbLayout: BreadcrumbLayout,
         val contentLayout: ViewGroup,
         val progress: ProgressBar,
         val errorText: TextView,
-        val emptyView: View,
+        val emptyView: TextView,
         val swipeRefreshLayout: SwipeRefreshLayout,
         val recyclerView: RecyclerView,
+        val homeBinding: HomeDashboardIncludeBinding,
+        val trashBinding: TrashViewIncludeBinding,
+        val trashUndoPill: View,
         val bottomBarLayout: ViewGroup,
         val bottomToolbar: Toolbar,
         val bottomCreateFileNameEdit: EditText,
@@ -1800,13 +3491,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 val contentBinding = FileListFragmentContentIncludeBinding.bind(bindingRoot)
                 val bottomBarBinding = FileListFragmentBottomBarIncludeBinding.bind(bindingRoot)
                 val speedDialBinding = FileListFragmentSpeedDialIncludeBinding.bind(bindingRoot)
+                val homeBinding = HomeDashboardIncludeBinding.bind(
+                    bindingRoot.findViewById(R.id.homeSwipeRefreshLayout)
+                )
+                val trashBinding = TrashViewIncludeBinding.bind(
+                    bindingRoot.findViewById(R.id.trashContainer)
+                )
+                val trashUndoPill: View = bindingRoot.findViewById(R.id.trashUndoPill)
                 return Binding(
                     bindingRoot, includeBinding.drawerLayout, includeBinding.persistentDrawerLayout,
                     includeBinding.persistentBarLayout, appBarBinding.appBarLayout,
                     appBarBinding.toolbar, appBarBinding.overlayToolbar,
+                    appBarBinding.tabBarContainer, appBarBinding.tabBarRecyclerView,
+                    appBarBinding.newTabButton,
                     appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
                     contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
                     contentBinding.swipeRefreshLayout, contentBinding.recyclerView,
+                    homeBinding, trashBinding, trashUndoPill,
                     bottomBarBinding.bottomBarLayout, bottomBarBinding.bottomToolbar,
                     bottomBarBinding.bottomCreateFileNameEdit, speedDialBinding.speedDialView
                 )
@@ -1816,6 +3517,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private class MenuBinding private constructor(
         val menu: Menu,
+        val transfersItem: MenuItem,
         val searchItem: MenuItem,
         val viewSortItem: MenuItem,
         val moreOptionsItem: MenuItem
@@ -1825,6 +3527,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 inflater.inflate(R.menu.file_list, menu)
                 return MenuBinding(
                     menu,
+                    menu.findItem(R.id.action_transfers),
                     menu.findItem(R.id.action_search),
                     menu.findItem(R.id.action_view_sort),
                     menu.findItem(R.id.action_more_options)

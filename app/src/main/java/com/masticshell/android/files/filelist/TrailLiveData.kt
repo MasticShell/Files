@@ -30,6 +30,13 @@ class TrailLiveData : LiveData<TrailData>() {
         return true
     }
 
+    val currentTrailData: TrailData?
+        get() = value
+
+    fun setTrailData(data: TrailData) {
+        value = data
+    }
+
     fun reload() {
         value = value
     }

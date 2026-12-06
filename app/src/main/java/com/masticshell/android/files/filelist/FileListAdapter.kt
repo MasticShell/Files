@@ -5,6 +5,11 @@
 
 package com.masticshell.android.files.filelist
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +17,7 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.PopupMenu
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
@@ -37,6 +43,7 @@ import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.ui.AnimatedListAdapter
 import com.masticshell.android.files.ui.CheckableForegroundLinearLayout
 import com.masticshell.android.files.ui.CheckableItemBackground
+import com.masticshell.android.files.util.getColorByAttr
 import com.masticshell.android.files.util.isMaterial3Theme
 import com.masticshell.android.files.util.layoutInflater
 import com.masticshell.android.files.util.valueCompat
@@ -74,6 +81,47 @@ class FileListAdapter(
             field = value
             notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
         }
+
+    var favoriteUris: Set<String> = emptySet()
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
+            }
+        }
+
+    var showOpenInNewTab: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
+            }
+        }
+
+    var showOpenLocation: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
+            }
+        }
+
+    var preserveOrder: Boolean = false
+
+    private var highlightPath: Path? = null
+    private var highlightStartElapsedMs: Long = 0L
+
+    fun findFilePosition(path: Path): Int = filePositionMap[path] ?: -1
+
+    fun triggerHighlight(path: Path) {
+        val prev = highlightPath
+        highlightPath = path
+        highlightStartElapsedMs = SystemClock.elapsedRealtime()
+        if (prev != null && prev != path) {
+            filePositionMap[prev]?.let { notifyItemChanged(it, PAYLOAD_HIGHLIGHT) }
+        }
+        filePositionMap[path]?.let { notifyItemChanged(it, PAYLOAD_HIGHLIGHT) }
+    }
 
     private val selectedFiles = fileItemSetOf()
 
@@ -156,9 +204,42 @@ class FileListAdapter(
     fun replaceListAndIsSearching(list: List<FileItem>, isSearching: Boolean) {
         val clear = this.isSearching != isSearching
         this.isSearching = isSearching
-        val sortedList = if (!isSearching) list.sortedWith(sortOptions.createComparator()) else list
+        val sortedList = if (!isSearching && !preserveOrder) {
+            list.sortedWith(sortOptions.createComparator())
+        } else {
+            list
+        }
         super.replace(sortedList, clear)
         rebuildFilePositionMap()
+    }
+
+    fun removeItemsByPaths(paths: Set<Path>): List<FileItem> {
+        if (paths.isEmpty()) return list
+        val filtered = list.filterNot { it.path in paths }
+        if (filtered.size != list.size) {
+            super.replace(filtered, false)
+            rebuildFilePositionMap()
+        }
+        return list
+    }
+
+    fun insertItemsOptimistically(items: List<FileItem>): List<FileItem> {
+        if (items.isEmpty()) return list
+        val existing = list.mapTo(HashSet(list.size)) { it.path }
+        val toAdd = items.filter { it.path !in existing }
+        if (toAdd.isEmpty()) return list
+        val merged = ArrayList<FileItem>(list.size + toAdd.size).apply {
+            addAll(list)
+            addAll(toAdd)
+        }
+        val ordered = if (!isSearching && !preserveOrder) {
+            merged.sortedWith(sortOptions.createComparator())
+        } else {
+            merged.sortedByDescending { it.attributes.lastModifiedTime().toMillis() }
+        }
+        super.replace(ordered, false)
+        rebuildFilePositionMap()
+        return list
     }
 
     private fun rebuildFilePositionMap() {
@@ -239,6 +320,16 @@ class FileListAdapter(
         val isReadOnly = path.fileSystem.isReadOnly
         menu.findItem(R.id.action_cut).isVisible = !hasPickOptions && !isReadOnly
         menu.findItem(R.id.action_copy).isVisible = !hasPickOptions
+        val isFavorite = path.toUri().toString() in favoriteUris
+        holder.favoriteBadge.isVisible = isFavorite
+        menu.findItem(R.id.action_toggle_favorite)?.apply {
+            isVisible = !hasPickOptions
+            setTitle(if (isFavorite) R.string.action_remove_favorite else R.string.action_add_favorite)
+        }
+        menu.findItem(R.id.action_open_in_new_tab)?.isVisible =
+            !hasPickOptions && showOpenInNewTab && isDirectory
+        menu.findItem(R.id.action_open_location)?.isVisible =
+            !hasPickOptions && showOpenLocation && path.parent != null
         val checked = file in selectedFiles
         holder.itemLayout.isChecked = checked
         holder.nameText.apply {
@@ -248,6 +339,7 @@ class FileListAdapter(
                 isSelected = nameEllipsize == TextUtils.TruncateAt.MARQUEE
             }
         }
+        bindHighlightOverlay(holder, path)
         if (payloads.isNotEmpty()) {
             return
         }
@@ -335,14 +427,19 @@ class FileListAdapter(
         }
         holder.nameText.text = file.name
         holder.descriptionText?.text = if (isDirectory) {
-            null
+            if (showOpenLocation) path.parent?.fileName?.toString() else null
         } else {
             val context = holder.descriptionText!!.context
             val lastModificationTime = attributes.lastModifiedTime().toInstant()
                 .formatShort(context)
             val size = attributes.fileSize.formatHumanReadable(context)
             val descriptionSeparator = context.getString(R.string.file_item_description_separator)
-            listOf(lastModificationTime, size).joinToString(descriptionSeparator)
+            val parts = if (showOpenLocation) {
+                listOfNotNull(path.parent?.fileName?.toString(), size, lastModificationTime)
+            } else {
+                listOf(lastModificationTime, size)
+            }
+            parts.joinToString(descriptionSeparator)
         }
         val isArchivePath = path.isArchivePath
         menu.findItem(R.id.action_copy)
@@ -356,6 +453,18 @@ class FileListAdapter(
             when (it.itemId) {
                 R.id.action_open_with -> {
                     listener.openFileWith(file)
+                    true
+                }
+                R.id.action_open_in_new_tab -> {
+                    listener.openInNewTab(file)
+                    true
+                }
+                R.id.action_open_location -> {
+                    listener.openFileLocation(file)
+                    true
+                }
+                R.id.action_toggle_favorite -> {
+                    listener.toggleFavorite(file)
                     true
                 }
                 R.id.action_cut -> {
@@ -418,11 +527,97 @@ class FileListAdapter(
         }
     }
 
+    private fun bindHighlightOverlay(holder: ViewHolder, path: Path) {
+        holder.clearHighlight()
+        val target = highlightPath ?: return
+        if (target != path) return
+        val elapsed = SystemClock.elapsedRealtime() - highlightStartElapsedMs
+        val totalDuration = HIGHLIGHT_HOLD_MS + HIGHLIGHT_FADE_MS
+        if (elapsed >= totalDuration) {
+            highlightPath = null
+            return
+        }
+        val view = holder.itemLayout
+        val ctx = view.context
+        val d = ctx.resources.displayMetrics.density
+        val primaryColor = ctx.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
+        val isGrid = viewType == FileViewType.GRID
+        val hInset = ((if (isGrid) 4f else 8f) * d).toInt()
+        val vInset = ((if (isGrid) 4f else 2f) * d).toInt()
+        val cornerPx = if (ctx.isMaterial3Theme) 16f * d else 0f
+
+        val drawable = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerPx
+            setColor(ColorUtils.setAlphaComponent(primaryColor, 58))
+            setStroke((2f * d).toInt().coerceAtLeast(1), ColorUtils.setAlphaComponent(primaryColor, 195))
+        }
+
+        val applyBounds = {
+            if (view.width > 0 && view.height > 0) {
+                drawable.setBounds(
+                    hInset,
+                    vInset,
+                    (view.width - hInset).coerceAtLeast(hInset),
+                    (view.height - vInset).coerceAtLeast(vInset)
+                )
+            }
+        }
+        applyBounds()
+        val layoutListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            applyBounds()
+        }
+        view.addOnLayoutChangeListener(layoutListener)
+        view.overlay.add(drawable)
+        holder.highlightDrawable = drawable
+        holder.highlightLayoutListener = layoutListener
+
+        val startFadeDelay = (HIGHLIGHT_HOLD_MS - elapsed).coerceAtLeast(0L)
+        val alreadyFaded = (elapsed - HIGHLIGHT_HOLD_MS).coerceAtLeast(0L)
+        val remainingFade = (HIGHLIGHT_FADE_MS - alreadyFaded).coerceAtLeast(1L)
+        val initialFraction = 1f - (alreadyFaded.toFloat() / HIGHLIGHT_FADE_MS.toFloat())
+        drawable.alpha = (255f * initialFraction).toInt().coerceIn(0, 255)
+
+        val animator = ValueAnimator.ofFloat(initialFraction, 0f).apply {
+            startDelay = startFadeDelay
+            duration = remainingFade
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                drawable.alpha = (255f * f).toInt().coerceIn(0, 255)
+                view.invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) {
+                    cancelled = true
+                }
+                override fun onAnimationEnd(animation: Animator) {
+                    if (!cancelled) {
+                        holder.clearHighlight()
+                        if (highlightPath == path) {
+                            highlightPath = null
+                        }
+                    }
+                }
+            })
+            start()
+        }
+        holder.highlightAnimator = animator
+    }
+
+    override fun onViewRecycled(holder: ViewHolder) {
+        holder.clearHighlight()
+        super.onViewRecycled(holder)
+    }
+
     override val isAnimationEnabled: Boolean
         get() = Settings.FILE_LIST_ANIMATION.valueCompat
 
     companion object {
         private val PAYLOAD_STATE_CHANGED = Any()
+        private val PAYLOAD_HIGHLIGHT = Any()
+        private const val HIGHLIGHT_HOLD_MS = 1000L
+        private const val HIGHLIGHT_FADE_MS = 2000L
 
         private val CALLBACK = object : DiffUtil.ItemCallback<FileItem>() {
             override fun areItemsTheSame(oldItem: FileItem, newItem: FileItem): Boolean =
@@ -444,6 +639,7 @@ class FileListAdapter(
         val thumbnailImage: ImageView,
         val appIconBadgeImage: ImageView,
         val badgeImage: ImageView,
+        val favoriteBadge: ImageView,
         val nameText: TextView,
         val descriptionText: TextView?,
         val menuButton: ImageButton
@@ -459,6 +655,7 @@ class FileListAdapter(
             binding.thumbnailImage,
             binding.appIconBadgeImage,
             binding.badgeImage,
+            binding.favoriteBadge,
             binding.nameText,
             binding.descriptionText,
             binding.menuButton
@@ -475,12 +672,26 @@ class FileListAdapter(
             binding.thumbnailImage,
             binding.appIconBadgeImage,
             binding.badgeImage,
+            binding.favoriteBadge,
             binding.nameText,
             null,
             binding.menuButton
         )
 
         lateinit var popupMenu: PopupMenu
+        var highlightDrawable: GradientDrawable? = null
+        var highlightAnimator: ValueAnimator? = null
+        var highlightLayoutListener: View.OnLayoutChangeListener? = null
+
+        fun clearHighlight() {
+            highlightAnimator?.removeAllListeners()
+            highlightAnimator?.cancel()
+            highlightAnimator = null
+            highlightLayoutListener?.let { itemLayout.removeOnLayoutChangeListener(it) }
+            highlightLayoutListener = null
+            highlightDrawable?.let { itemLayout.overlay.remove(it) }
+            highlightDrawable = null
+        }
     }
 
     interface Listener {
@@ -489,6 +700,9 @@ class FileListAdapter(
         fun selectFiles(files: FileItemSet, selected: Boolean)
         fun openFile(file: FileItem)
         fun openFileWith(file: FileItem)
+        fun toggleFavorite(file: FileItem) {}
+        fun openInNewTab(file: FileItem) {}
+        fun openFileLocation(file: FileItem) {}
         fun cutFile(file: FileItem)
         fun copyFile(file: FileItem)
         fun confirmDeleteFile(file: FileItem)

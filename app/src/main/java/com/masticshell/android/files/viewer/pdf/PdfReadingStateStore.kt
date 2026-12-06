@@ -15,7 +15,11 @@ data class PdfReadingState(
     val lastPageIndex: Int = 0,
     val displayMode: PdfDisplayMode = PdfDisplayMode.VERTICAL_CONTINUOUS,
     val coverPage: Boolean = false,
-    val lastOpenedAt: Long = 0L
+    val lastOpenedAt: Long = 0L,
+    val displayName: String? = null,
+    val displayPath: String? = null,
+    val uriString: String? = null,
+    val fileSize: Long = -1L
 )
 
 /**
@@ -39,17 +43,51 @@ object PdfReadingStateStore {
             lastPageIndex = entry.optInt("page", 0).coerceAtLeast(0),
             displayMode = PdfDisplayMode.fromId(entry.optString("mode", "")),
             coverPage = entry.optBoolean("cover", false),
-            lastOpenedAt = entry.optLong("ts", 0L)
+            lastOpenedAt = entry.optLong("ts", 0L),
+            displayName = entry.optString("name", "").takeIf { it.isNotEmpty() },
+            displayPath = entry.optString("path", "").takeIf { it.isNotEmpty() },
+            uriString = entry.optString("uri", "").takeIf { it.isNotEmpty() },
+            fileSize = entry.optLong("size", -1L)
         )
+    }
+
+    fun loadAllByKey(context: Context): Map<String, PdfReadingState> = synchronized(lock) {
+        val root = readRoot(context)
+        val out = LinkedHashMap<String, PdfReadingState>(root.length())
+        val iter = root.keys()
+        while (iter.hasNext()) {
+            val k = iter.next()
+            val entry = root.optJSONObject(k) ?: continue
+            out[k] = PdfReadingState(
+                lastPageIndex = entry.optInt("page", 0).coerceAtLeast(0),
+                displayMode = PdfDisplayMode.fromId(entry.optString("mode", "")),
+                coverPage = entry.optBoolean("cover", false),
+                lastOpenedAt = entry.optLong("ts", 0L),
+                displayName = entry.optString("name", "").takeIf { it.isNotEmpty() },
+                displayPath = entry.optString("path", "").takeIf { it.isNotEmpty() },
+                uriString = entry.optString("uri", "").takeIf { it.isNotEmpty() },
+                fileSize = entry.optLong("size", -1L)
+            )
+        }
+        out
     }
 
     fun save(context: Context, key: String, state: PdfReadingState) = synchronized(lock) {
         val root = readRoot(context)
+        val prev = root.optJSONObject(key)
         val obj = JSONObject().apply {
             put("page", state.lastPageIndex.coerceAtLeast(0))
             put("mode", state.displayMode.id)
             put("cover", state.coverPage)
             put("ts", System.currentTimeMillis())
+            val name = state.displayName ?: prev?.optString("name", "")?.takeIf { it.isNotEmpty() }
+            val path = state.displayPath ?: prev?.optString("path", "")?.takeIf { it.isNotEmpty() }
+            val uri = state.uriString ?: prev?.optString("uri", "")?.takeIf { it.isNotEmpty() }
+            val size = if (state.fileSize >= 0L) state.fileSize else prev?.optLong("size", -1L) ?: -1L
+            if (name != null) put("name", name)
+            if (path != null) put("path", path)
+            if (uri != null) put("uri", uri)
+            if (size >= 0L) put("size", size)
         }
         root.put(key, obj)
         trimLru(root)

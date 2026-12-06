@@ -285,6 +285,34 @@
             android:theme="@style/Theme.MaterialFiles" />
 
         <activity
+            android:name="com.masticshell.android.files.about.LogViewerActivity"
+            android:exported="false"
+            android:label="@string/log_viewer_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MaterialFiles" />
+
+        <activity
+            android:name="com.masticshell.android.files.extras.ExtraFeaturesActivity"
+            android:exported="false"
+            android:label="@string/extra_features_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MaterialFiles" />
+
+        <activity
+            android:name="com.masticshell.android.files.analyzer.StorageAnalyzerActivity"
+            android:exported="false"
+            android:label="@string/storage_analyzer_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MaterialFiles" />
+
+        <activity
+            android:name="com.masticshell.android.files.settings.DefaultAppsActivity"
+            android:exported="false"
+            android:label="@string/settings_default_apps_title"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MaterialFiles" />
+
+        <activity
             android:name="com.masticshell.android.files.fileaction.ArchivePasswordDialogActivity"
             android:autoRemoveFromRecents="true"
             android:theme="@style/Theme.MaterialFiles.Translucent" />
@@ -365,6 +393,32 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name="com.masticshell.android.files.viewer.pdf.PdfLauncherActivity"
+            android:exported="false"
+            android:icon="@drawable/pdf_launcher_icon"
+            android:label="@string/pdf_launcher_label"
+            android:launchMode="singleTask"
+            android:process=":pdf_viewer"
+            android:roundIcon="@drawable/pdf_launcher_icon"
+            android:taskAffinity="com.masticshell.android.files.pdf"
+            android:theme="@style/Theme.MaterialFiles.Material3" />
+
+        <activity-alias
+            android:name="com.masticshell.android.files.viewer.pdf.PdfLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/pdf_launcher_icon"
+            android:label="@string/pdf_launcher_label"
+            android:roundIcon="@drawable/pdf_launcher_icon"
+            android:targetActivity="com.masticshell.android.files.viewer.pdf.PdfLauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <service
             android:name="com.masticshell.android.files.filejob.FileJobService"

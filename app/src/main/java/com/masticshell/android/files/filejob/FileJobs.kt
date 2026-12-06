@@ -43,6 +43,7 @@ import com.masticshell.android.files.file.MimeType
 import com.masticshell.android.files.file.asFileSize
 import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.file.loadFileItem
+import com.masticshell.android.files.filelist.FileListActivity
 import com.masticshell.android.files.filelist.OpenFileAsDialogActivity
 import com.masticshell.android.files.filelist.OpenFileAsDialogFragment
 import com.masticshell.android.files.provider.archive.archiveFile
@@ -117,6 +118,57 @@ fun FileJob.getQuantityString(
     return service.getQuantityString(pluralRes, quantity, *formatArguments)
 }
 
+internal fun FileJob.repostNotificationFromSnapshot(snapshot: FileJobSnapshot) {
+    val openIntent = FileListActivity.createOpenTransfersIntent()
+    val contentPendingIntent = PendingIntent.getActivity(
+        service,
+        snapshot.id,
+        openIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    val pausedLabel = getString(R.string.transfers_paused_status)
+    val effectiveText = if (snapshot.isPaused) {
+        if (!snapshot.text.isNullOrBlank()) "$pausedLabel • ${snapshot.text}" else pausedLabel
+    } else {
+        snapshot.text
+    }
+    val notification = fileJobNotificationTemplate.createBuilder(service).apply {
+        setContentTitle(snapshot.title)
+        setContentText(effectiveText)
+        setSubText(snapshot.subText)
+        setContentInfo(snapshot.info)
+        setProgress(snapshot.max, snapshot.progress, snapshot.indeterminate && !snapshot.isPaused)
+        setContentIntent(contentPendingIntent)
+        if (snapshot.showCancel) {
+            val pauseIntent = FileJobReceiver.createTogglePauseIntent(snapshot.id)
+            val pausePendingIntent = PendingIntent.getBroadcast(
+                service, snapshot.id + 2, pauseIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            addAction(
+                if (snapshot.isPaused) R.drawable.ic_play_arrow_white_24dp
+                else R.drawable.ic_pause_white_24dp,
+                getString(
+                    if (snapshot.isPaused) R.string.transfers_resume
+                    else R.string.transfers_pause
+                ),
+                pausePendingIntent
+            )
+            val cancelIntent = FileJobReceiver.createIntent(snapshot.id)
+            val cancelPendingIntent = PendingIntent.getBroadcast(
+                service, snapshot.id + 1, cancelIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            addAction(
+                R.drawable.close_icon_white_24dp,
+                getString(android.R.string.cancel),
+                cancelPendingIntent
+            )
+        }
+    }.build()
+    service.notificationManager.notify(snapshot.id, notification)
+}
+
 private fun FileJob.postNotification(
     title: CharSequence,
     text: CharSequence?,
@@ -127,31 +179,26 @@ private fun FileJob.postNotification(
     indeterminate: Boolean,
     showCancel: Boolean
 ) {
-    val notification = fileJobNotificationTemplate.createBuilder(service).apply {
-        setContentTitle(title)
-        setContentText(text)
-        setSubText(subText)
-        setContentInfo(info)
-        setProgress(max, progress, indeterminate)
-        // TODO
-        //setContentIntent()
-        if (showCancel) {
-            val intent = FileJobReceiver.createIntent(id)
-            val pendingIntent = PendingIntent.getBroadcast(
-                service, id + 1, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            addAction(
-                R.drawable.close_icon_white_24dp, getString(android.R.string.cancel), pendingIntent
-            )
-        }
-    }.build()
-    service.notificationManager.notify(id, notification)
+    val snapshot = FileJobSnapshot(
+        id = id,
+        title = title.toString(),
+        text = text?.toString(),
+        subText = subText?.toString(),
+        info = info?.toString(),
+        max = max,
+        progress = progress,
+        indeterminate = indeterminate,
+        showCancel = showCancel,
+        isPaused = isPaused
+    )
+    lastSnapshot = snapshot
+    service.updateJobSnapshot(snapshot)
+    repostNotificationFromSnapshot(snapshot)
 }
 
 private const val PROGRESS_INTERVAL_MILLIS = 200L
 
-private const val NOTIFICATION_INTERVAL_MILLIS = 500L
+private const val NOTIFICATION_INTERVAL_MILLIS = 250L
 
 private fun FileJob.showToast(textRes: Int, duration: Int = Toast.LENGTH_SHORT) {
     service.mainExecutorCompat.execute {
@@ -300,6 +347,7 @@ private fun FileJob.scanPath(
 }
 
 private fun FileJob.postScanNotification(scanInfo: ScanInfo, @PluralsRes titleRes: Int) {
+    awaitIfPaused()
     if (!scanInfo.shouldPostNotification()) {
         return
     }
@@ -343,6 +391,7 @@ private fun FileJob.postTransferSizeNotification(
     @StringRes titleOneRes: Int,
     @PluralsRes titleMultipleRes: Int
 ) {
+    awaitIfPaused()
     if (!transferInfo.shouldPostNotification()) {
         return
     }
@@ -393,6 +442,7 @@ private fun FileJob.postTransferCountNotification(
     @StringRes titleOneRes: Int,
     @PluralsRes titleMultipleRes: Int
 ) {
+    awaitIfPaused()
     if (!transferInfo.shouldPostNotification()) {
         return
     }
@@ -1285,6 +1335,7 @@ private fun FileJob.copyOrMove(
                 this += StandardCopyOption.REPLACE_EXISTING
             }
             this += ProgressCopyOption(PROGRESS_INTERVAL_MILLIS) {
+                awaitIfPaused()
                 transferInfo.addToTransferredSize(it)
                 postCopyMoveNotification(transferInfo, source, type)
             }

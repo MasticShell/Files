@@ -12,6 +12,15 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/action_transfers"
+        android:icon="@drawable/ic_transfers_control_normal_24dp"
+        android:orderInCategory="90"
+        android:title="@string/transfers_action_description"
+        android:visible="false"
+        app:actionLayout="@layout/toolbar_transfers_action"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_search"
         android:icon="@drawable/search_icon_control_normal_24dp"
         android:orderInCategory="100"

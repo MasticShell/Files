@@ -94,4 +94,25 @@
     <string name="pref_key_pdf_viewer_haptic_feedback">key_pdf_viewer_haptic_feedback</string>
     <bool name="pref_default_value_pdf_viewer_haptic_feedback">true</bool>
     <string name="pref_key_pdf_viewer_clear_history">key_pdf_viewer_clear_history</string>
+
+    <string name="pref_key_start_on_home">key_start_on_home</string>
+    <bool name="pref_default_value_start_on_home">true</bool>
+    <string name="pref_key_show_tabs_on_phone">key_show_tabs_on_phone</string>
+    <bool name="pref_default_value_show_tabs_on_phone">false</bool>
+    <string name="pref_key_trash_retention_days">key_trash_retention_days</string>
+    <string name="pref_default_value_trash_retention_days">30</string>
+    <string-array name="pref_entry_values_trash_retention_days">
+        <item>7</item>
+        <item>15</item>
+        <item>30</item>
+        <item>60</item>
+        <item>0</item>
+    </string-array>
+    <string name="pref_key_storage_analyzer">key_storage_analyzer</string>
+    <string name="pref_key_pdf_launcher_icon">key_pdf_launcher_icon</string>
+    <bool name="pref_default_value_pdf_launcher_icon">false</bool>
+    <string name="pref_key_default_apps">key_default_apps</string>
+    <string name="pref_key_backup_export">key_backup_export</string>
+    <string name="pref_key_backup_import">key_backup_import</string>
+    <string name="pref_key_standard_directory_order">key_standard_directory_order</string>
 </resources>

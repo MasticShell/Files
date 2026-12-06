@@ -63,5 +63,11 @@
                 android:fitsSystemWindows="true"
                 tools:listitem="@layout/file_item_list" />
         </androidx.swiperefreshlayout.widget.ThemedSwipeRefreshLayout>
+
+        <include layout="@layout/home_dashboard_include" />
+
+        <include layout="@layout/trash_view_include" />
+
+        <include layout="@layout/trash_undo_pill_include" />
     </com.masticshell.android.files.ui.CoordinatorScrollingFrameLayout>
 </merge>

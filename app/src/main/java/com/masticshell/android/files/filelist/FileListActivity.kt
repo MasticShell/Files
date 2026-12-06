@@ -36,6 +36,21 @@ class FileListActivity : AppActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (this::fragment.isInitialized) {
+            fragment.handleExternalIntent(intent)
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (this::fragment.isInitialized && fragment.handleTvKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
         if (fragment.onKeyShortcut(keyCode, event)) {
             return true
@@ -44,10 +59,63 @@ class FileListActivity : AppActivity() {
     }
 
     companion object {
-        fun createViewIntent(path: Path): Intent =
+        const val EXTRA_DESTINATION =
+            "com.masticshell.android.files.intent.extra.DESTINATION"
+        const val EXTRA_OPEN_TRANSFERS =
+            "com.masticshell.android.files.intent.extra.OPEN_TRANSFERS"
+        const val EXTRA_HIGHLIGHT_PATH =
+            "com.masticshell.android.files.intent.extra.HIGHLIGHT_PATH"
+        const val EXTRA_PICK_START_ON_HOME =
+            "com.masticshell.android.files.intent.extra.PICK_START_ON_HOME"
+        const val EXTRA_RETURN_TO_CALLER =
+            "com.masticshell.android.files.intent.extra.RETURN_TO_CALLER"
+
+        fun createViewIntent(
+            path: Path,
+            highlightPath: Path? = null,
+            returnToCaller: Boolean = false
+        ): Intent =
             FileListActivity::class.createIntent()
                 .setAction(Intent.ACTION_VIEW)
-                .apply { extraPath = path }
+                .apply {
+                    extraPath = path
+                    if (highlightPath != null) {
+                        putExtra(EXTRA_HIGHLIGHT_PATH, highlightPath.toUri().toString())
+                    }
+                    if (returnToCaller) {
+                        putExtra(EXTRA_RETURN_TO_CALLER, true)
+                    }
+                }
+
+        fun createPickCreateDocumentIntent(mimeType: String, fileName: String): Intent =
+            FileListActivity::class.createIntent()
+                .setAction(Intent.ACTION_CREATE_DOCUMENT)
+                .setType(mimeType)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_TITLE, fileName)
+                .putExtra(EXTRA_PICK_START_ON_HOME, true)
+
+        fun createPickOpenDocumentIntent(mimeTypes: Array<String>): Intent =
+            FileListActivity::class.createIntent()
+                .setAction(Intent.ACTION_OPEN_DOCUMENT)
+                .setType(MimeType.ANY.value)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+                .putExtra(EXTRA_PICK_START_ON_HOME, true)
+
+        fun createDestinationIntent(destination: ExplorerDestination): Intent =
+            FileListActivity::class.createIntent()
+                .putExtra(EXTRA_DESTINATION, destination.name)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+        fun createOpenTransfersIntent(): Intent =
+            FileListActivity::class.createIntent()
+                .putExtra(EXTRA_OPEN_TRANSFERS, true)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
     }
 
     class OpenFileContract : ActivityResultContract<List<MimeType>, Path?>() {

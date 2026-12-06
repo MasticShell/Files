@@ -8,6 +8,7 @@
 
 - Firebase Analytics and Firebase Crashlytics (present in upstream non-free builds of Material Files) have been completely removed.
 - No third-party tracking SDKs, advertising SDKs, or telemetry services are included.
+- Local diagnostic logs (activity log and error log, accessible in *About*) are stored strictly in app-private storage on your device, automatically purged after your chosen retention period (6 hours for activity and 6 months for errors by default), automatically cleared on every app update, and never transmitted unless you explicitly choose to share or export them.
 
 ## Network Access & Permissions
 

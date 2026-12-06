@@ -8,9 +8,11 @@ package com.masticshell.android.files.navigation
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Drawable
+import android.os.storage.StorageVolume
 import androidx.annotation.DrawableRes
 import java8.nio.file.Path
 import com.masticshell.android.files.compat.getDrawableCompat
+import com.masticshell.android.files.filelist.ExplorerDestination
 
 abstract class NavigationItem {
     abstract val id: Long
@@ -32,9 +34,14 @@ abstract class NavigationItem {
 
     interface Listener {
         val currentPath: Path
+        val currentDestination: ExplorerDestination
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
+        fun navigateToHome()
+        fun navigateToFavorites()
+        fun navigateToTrash()
         fun launchIntent(intent: Intent)
+        fun onRemovableVolumeLongClick(volume: StorageVolume) {}
         fun closeNavigationDrawer()
     }
 }

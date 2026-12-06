@@ -884,4 +884,257 @@
 
     <string name="shortcut_downloads_title" translatable="false">@string/navigation_standard_directory_downloads</string>
     <string name="shortcut_ftp_server_title" translatable="false">@string/ftp_server_title</string>
+
+    <!-- v1.2.0: Home dashboard, Favorites, Trash, Tabs, Extra features, Storage analyzer -->
+    <string name="home_title">Home</string>
+    <string name="home_recents_title">Recent</string>
+    <string name="home_see_all">See all</string>
+    <string name="home_collections_title">Collections</string>
+    <string name="home_folders_title">Folders</string>
+    <string name="home_storages_title">Storage devices</string>
+    <string name="home_analyze">Analyze</string>
+    <string name="home_recents_empty">No recent files</string>
+    <string name="home_favorites_empty_subtitle">Empty</string>
+    <plurals name="home_favorites_count_format">
+        <item quantity="one">%1$,d item</item>
+        <item quantity="other">%1$,d items</item>
+    </plurals>
+    <string name="home_trash_empty_subtitle">Empty</string>
+    <plurals name="home_trash_subtitle_format">
+        <item quantity="one">%1$,d item • %2$s</item>
+        <item quantity="other">%1$,d items • %2$s</item>
+    </plurals>
+    <string name="home_storage_subtitle_format">%1$s free of %2$s</string>
+    <string name="home_bookmark_subtitle">Bookmark</string>
+
+    <string name="favorites_title">Favorites</string>
+    <string name="favorites_empty">No favorites yet</string>
+    <string name="action_add_favorite">Add to favorites</string>
+    <string name="action_remove_favorite">Remove from favorites</string>
+    <string name="favorite_added">Added to favorites</string>
+    <string name="favorite_removed">Removed from favorites</string>
+    <plurals name="favorites_added_count">
+        <item quantity="one">%1$,d item added to favorites</item>
+        <item quantity="other">%1$,d items added to favorites</item>
+    </plurals>
+    <plurals name="favorites_removed_count">
+        <item quantity="one">%1$,d item removed from favorites</item>
+        <item quantity="other">%1$,d items removed from favorites</item>
+    </plurals>
+    <string name="action_open_location">Open folder</string>
+
+    <string name="trash_title">Trash</string>
+    <string name="trash_empty">Trash is empty</string>
+    <string name="trash_moved_single">Moved “%1$s” to Trash</string>
+    <plurals name="trash_moved_multiple">
+        <item quantity="one">Moved %1$,d item to Trash</item>
+        <item quantity="other">Moved %1$,d items to Trash</item>
+    </plurals>
+    <string name="trash_undo">Undo</string>
+    <plurals name="trash_restored_format">
+        <item quantity="one">Restored %1$,d item</item>
+        <item quantity="other">Restored %1$,d items</item>
+    </plurals>
+    <string name="trash_empty_action">Empty</string>
+    <string name="trash_empty_confirm_title">Empty Trash?</string>
+    <string name="trash_empty_confirm_message">All items in Trash will be permanently deleted and cannot be recovered.</string>
+    <string name="trash_delete_forever">Delete permanently</string>
+    <string name="trash_delete_forever_confirm_title">Delete permanently?</string>
+    <string name="trash_delete_forever_confirm_message">“%1$s” will be permanently deleted and cannot be recovered.</string>
+    <string name="trash_restore">Restore</string>
+    <string name="trash_retention_banner_format">Items are automatically deleted after %1$d days.</string>
+    <string name="trash_retention_never_banner">Automatic deletion is disabled.</string>
+    <plurals name="trash_days_left_format">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <string name="trash_expires_today">Expires today</string>
+    <string name="trash_move_failed">Could not move item to Trash</string>
+    <string name="trash_deleted_forever">Deleted permanently</string>
+    <string name="trash_emptied">Trash emptied</string>
+
+    <string name="tab_new">New tab</string>
+    <string name="tab_close">Close tab</string>
+    <string name="action_open_in_new_tab">Open in new tab</string>
+    <string name="tab_limit_reached">Maximum of %1$d tabs reached</string>
+
+    <string name="extra_features_title">Extra features</string>
+    <string name="extra_features_storage_analyzer_title">Storage analyzer</string>
+    <string name="extra_features_storage_analyzer_summary">Visual breakdown and largest files</string>
+    <string name="extra_features_ftp_running">Running</string>
+    <string name="extra_features_ftp_stopped">Stopped</string>
+    <string name="extra_features_ftp_summary">Share files over local Wi-Fi</string>
+
+    <string name="storage_analyzer_title">Storage analyzer</string>
+    <string name="storage_analyzer_scanning">Scanning storage…</string>
+    <string name="storage_analyzer_used_format">%1$s used of %2$s</string>
+    <string name="storage_analyzer_percent_format">%1$d%%</string>
+    <string name="storage_analyzer_used_label">used</string>
+    <string name="storage_analyzer_large_files_title">Largest files</string>
+    <string name="storage_analyzer_empty">No files found in this category</string>
+    <string name="storage_analyzer_cat_all">All</string>
+    <string name="storage_analyzer_cat_images">Images</string>
+    <string name="storage_analyzer_cat_videos">Videos</string>
+    <string name="storage_analyzer_cat_audio">Audio</string>
+    <string name="storage_analyzer_cat_documents">Documents</string>
+    <string name="storage_analyzer_cat_archives">Archives</string>
+    <string name="storage_analyzer_cat_apks">APK</string>
+    <string name="storage_analyzer_cat_other">Other</string>
+    <string name="storage_analyzer_cat_free">Free</string>
+    <string name="storage_analyzer_open_folder">Open parent folder</string>
+    <string name="storage_analyzer_refresh">Refresh</string>
+
+    <string name="settings_start_on_home_title">Start on Home</string>
+    <string name="settings_start_on_home_summary">Show recents, favorites, folders, and storage when opening the app</string>
+    <string name="settings_show_tabs_on_phone_title">Show tabs on phone</string>
+    <string name="settings_show_tabs_on_phone_summary">Tabs are shown automatically on tablets and large screens</string>
+    <string name="settings_trash_retention_title">Trash retention</string>
+    <string-array name="settings_trash_retention_entries">
+        <item>7 days</item>
+        <item>15 days</item>
+        <item>30 days</item>
+        <item>60 days</item>
+        <item>Never delete automatically</item>
+    </string-array>
+    <string name="settings_storage_analyzer_title">Storage analyzer</string>
+
+    <!-- v1.2.0 revision: PDF launcher shortcut, transfer monitor, backup, USB/SD, default apps, reorder -->
+    <string name="pdf_launcher_label" translatable="false">PDF</string>
+    <string name="settings_pdf_launcher_icon_title">PDF icon in launcher</string>
+    <string name="settings_pdf_launcher_icon_summary">Show a dedicated “PDF” app shortcut on your home screen</string>
+    <string name="pdf_launcher_open_button">Open a PDF</string>
+    <string name="pdf_launcher_recent_section">Recently opened</string>
+    <string name="pdf_launcher_device_section">On this device</string>
+    <string name="pdf_launcher_empty">No PDF files found</string>
+    <string name="pdf_launcher_last_page_format">Page %1$d</string>
+    <string name="pdf_launcher_search_hint">Filter PDF files…</string>
+
+    <string name="storage_analyzer_refining">Refining scan…</string>
+
+    <string name="transfers_title">Active transfers</string>
+    <string name="transfers_empty">No active transfers</string>
+    <string name="transfers_pause">Pause</string>
+    <string name="transfers_resume">Resume</string>
+    <string name="transfers_paused_status">Paused</string>
+    <string name="transfers_action_description">Active transfers</string>
+
+    <string name="settings_standard_directory_move_up">Move up</string>
+    <string name="settings_standard_directory_move_down">Move down</string>
+    <string name="settings_standard_directory_drag_hint">Drag handle to reorder</string>
+
+    <string name="settings_backup_title">Backup &amp; restore</string>
+    <string name="settings_backup_export_title">Export settings</string>
+    <string name="settings_backup_export_summary">Save settings, favorites, bookmarks, default apps, and servers to a file</string>
+    <string name="settings_backup_import_title">Import settings</string>
+    <string name="settings_backup_import_summary">Restore from a previously exported backup file</string>
+    <string name="backup_password_dialog_title">Protect backup (optional)</string>
+    <string name="backup_password_dialog_message">Enter a password to encrypt the backup file locally, or leave empty for an unencrypted file.</string>
+    <string name="backup_password_hint">Password (optional)</string>
+    <string name="backup_password_confirm_hint">Confirm password</string>
+    <string name="backup_password_mismatch">Passwords do not match</string>
+    <string name="backup_plaintext_warning_title">Server credentials detected</string>
+    <string name="backup_plaintext_warning_message">Your configuration includes network servers with saved credentials. Exporting without a password will store them unencrypted in the file. Continue anyway?</string>
+    <string name="backup_plaintext_export_anyway">Export without password</string>
+    <string name="backup_export_action">Export</string>
+    <string name="backup_export_success">Backup exported</string>
+    <string name="backup_export_failed">Failed to export backup</string>
+    <string name="backup_import_password_title">Encrypted backup</string>
+    <string name="backup_import_password_message">Enter the password used when exporting this backup.</string>
+    <string name="backup_import_wrong_password">Incorrect password or corrupted backup</string>
+    <string name="backup_import_success">Settings restored</string>
+    <string name="backup_import_failed">Could not read backup file</string>
+    <string name="backup_import_action">Restore</string>
+
+    <string name="volume_eject">Eject</string>
+    <string name="volume_rename">Rename</string>
+    <string name="volume_rename_hint">Volume name (empty for default)</string>
+    <string name="volume_change_icon">Change icon</string>
+    <string name="volume_icon_auto">Automatic</string>
+    <string name="volume_icon_usb">USB drive</string>
+    <string name="volume_icon_sd">SD card</string>
+    <string name="volume_icon_hdd">External drive</string>
+    <string name="volume_eject_opening_settings">Opening system storage settings to safely eject…</string>
+    <string name="volume_default_reset">Reset</string>
+
+    <string name="settings_default_apps_title">Default apps</string>
+    <string name="settings_default_apps_summary">Choose which app opens each file type or extension</string>
+    <string name="default_apps_categories_section">By file type</string>
+    <string name="default_apps_detailed_section">Detailed options (by extension)</string>
+    <string name="default_apps_detailed_toggle_show">Show detailed extensions</string>
+    <string name="default_apps_detailed_toggle_hide">Hide detailed extensions</string>
+    <string name="default_apps_add_extension">Add extension</string>
+    <string name="default_apps_add_extension_hint">Extension (e.g. epub, djvu, mkv)</string>
+    <string name="default_apps_add_extension_invalid">Enter a valid file extension</string>
+    <string name="default_apps_remove_extension">Remove override</string>
+    <string name="default_apps_mode_default">Default</string>
+    <string name="default_apps_mode_ask">Always ask</string>
+    <string name="default_apps_mode_builtin">Files built-in viewer</string>
+    <string name="default_apps_mode_inherit_category">Use category setting</string>
+    <string name="default_apps_cat_images">Images</string>
+    <string name="default_apps_cat_audio">Audio</string>
+    <string name="default_apps_cat_video">Videos</string>
+    <string name="default_apps_cat_pdf">PDF documents</string>
+    <string name="default_apps_cat_text">Text &amp; code</string>
+    <string name="default_apps_no_external_apps">No compatible external apps installed</string>
+    <string name="default_apps_reset_all">Reset all</string>
+    <string name="default_apps_reset_confirm">Reset all default app choices to default?</string>
+
+    <!-- Local rolling logs & picker polish -->
+    <string name="about_logs_title">Local diagnostics</string>
+    <string name="about_activity_log_title">Activity log (6 hours)</string>
+    <string name="about_activity_log_title_format">Activity log (%1$s)</string>
+    <string name="about_activity_log_summary">Detailed actions and paths, auto-deleted after 6 hours</string>
+    <string name="about_activity_log_summary_format">Detailed actions and paths, kept for %1$s</string>
+    <string name="about_error_log_title">Error log (6 months)</string>
+    <string name="about_error_log_title_format">Error log (%1$s)</string>
+    <string name="about_error_log_summary">Recorded errors and crashes, kept for 6 months</string>
+    <string name="about_error_log_summary_format">Errors and crashes, kept for %1$s</string>
+    <string name="about_error_log_summary_unlimited">Errors and crashes, kept until next update</string>
+    <plurals name="about_log_count_format">
+        <item quantity="one">%1$,d entry</item>
+        <item quantity="other">%1$,d entries</item>
+    </plurals>
+    <string name="about_log_empty_count">No entries</string>
+    <string name="log_viewer_title">Local logs</string>
+    <string name="log_viewer_tab_activity">Activity (6h)</string>
+    <string name="log_viewer_tab_activity_format">Activity (%1$s)</string>
+    <string name="log_viewer_tab_errors">Errors (6 months)</string>
+    <string name="log_viewer_tab_errors_format">Errors (%1$s)</string>
+    <string name="log_viewer_activity_info_format">Stored only on this device. Auto-deleted after %1$s and reset on every app update.</string>
+    <string name="log_viewer_errors_info_format">Stored only on this device. Kept for %1$s and reset on every app update.</string>
+    <string name="log_viewer_errors_info_unlimited">Stored only on this device. Kept until cleared manually or on the next app update.</string>
+    <string name="log_viewer_empty_activity_format">No activity recorded in the last %1$s</string>
+    <string name="log_viewer_empty_errors">No errors recorded</string>
+    <string name="log_viewer_action_copy">Copy</string>
+    <string name="log_viewer_action_share">Share .txt</string>
+    <string name="log_viewer_action_export">Export .txt</string>
+    <string name="log_viewer_action_clear">Clear</string>
+    <string name="log_viewer_share_empty">This log is empty</string>
+    <string name="log_viewer_share_failed">Could not share log file</string>
+    <string name="log_viewer_duration_pill_format">Keep: %1$s</string>
+    <string name="log_viewer_duration_dialog_activity_title">Activity log retention</string>
+    <string name="log_viewer_duration_dialog_errors_title">Error log retention</string>
+    <string name="log_viewer_duration_default_suffix">%1$s (default)</string>
+    <string name="log_viewer_duration_updated">Retention updated: %1$s</string>
+    <string name="log_duration_hours_short">%1$dh</string>
+    <string name="log_duration_hours_1">1 hour</string>
+    <string name="log_duration_hours_many">%1$d hours</string>
+    <string name="log_duration_days_1">1 day</string>
+    <string name="log_duration_days_many">%1$d days</string>
+    <string name="log_duration_days_short">%1$dd</string>
+    <string name="log_duration_months_1">1 month</string>
+    <string name="log_duration_months_many">%1$d months</string>
+    <string name="log_duration_years_1">1 year</string>
+    <string name="log_duration_unlimited">Until update</string>
+    <string name="log_duration_unlimited_short">Max</string>
+    <string name="log_viewer_copied">Log copied to clipboard</string>
+    <string name="log_viewer_entry_copied">Entry copied</string>
+    <string name="log_viewer_exported">Log exported</string>
+    <string name="log_viewer_export_failed">Could not export log</string>
+    <string name="log_viewer_clear_confirm_title">Clear this log?</string>
+    <string name="log_viewer_clear_confirm_message">All entries in this log will be permanently removed from this device.</string>
+    <string name="log_viewer_cleared">Log cleared</string>
+    <string name="pick_choose_folder_hint">Open a folder to save the file</string>
+    <string name="file_delete_error_generic">Could not delete some items (details saved in Error log)</string>
+    <string name="file_job_error_generic">Operation failed: %1$s</string>
 </resources>

@@ -96,6 +96,17 @@
             android:textColor="?android:textColorSecondary" />
     </LinearLayout>
 
+    <ImageView
+        android:id="@+id/favoriteBadge"
+        android:layout_width="14dp"
+        android:layout_height="14dp"
+        android:layout_marginStart="6dp"
+        android:contentDescription="@null"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_star_white_24dp"
+        android:visibility="gone"
+        app:tint="?colorPrimary" />
+
     <!--
       ~ Cannot use android:duplicateParentState="true" because a button needs to have its own
       ~ pressed state, etc. Necessary states will be duplicated manually in the adapter

@@ -209,4 +209,37 @@ object Settings {
             R.string.pref_key_pdf_viewer_haptic_feedback,
             R.bool.pref_default_value_pdf_viewer_haptic_feedback
         )
+
+    val START_ON_HOME: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_start_on_home,
+            R.bool.pref_default_value_start_on_home
+        )
+
+    val SHOW_TABS_ON_PHONE: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_show_tabs_on_phone,
+            R.bool.pref_default_value_show_tabs_on_phone
+        )
+
+    val TRASH_RETENTION_DAYS: SettingLiveData<String> =
+        StringSettingLiveData(
+            R.string.pref_key_trash_retention_days,
+            R.string.pref_default_value_trash_retention_days
+        )
+
+    fun getTrashRetentionDaysValue(): Int =
+        TRASH_RETENTION_DAYS.value?.toIntOrNull() ?: 30
+
+    val PDF_LAUNCHER_ICON: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_pdf_launcher_icon,
+            R.bool.pref_default_value_pdf_launcher_icon
+        )
+
+    val STANDARD_DIRECTORY_ORDER: SettingLiveData<String> =
+        StringSettingLiveData(
+            R.string.pref_key_standard_directory_order,
+            R.string.pref_default_value_empty
+        )
 }

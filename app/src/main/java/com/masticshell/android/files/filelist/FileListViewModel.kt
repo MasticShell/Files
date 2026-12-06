@@ -18,6 +18,7 @@ import com.masticshell.android.files.filelist.FileSortOptions.Order
 import com.masticshell.android.files.provider.archive.archiveRefresh
 import com.masticshell.android.files.provider.archive.isArchivePath
 import com.masticshell.android.files.util.CloseableLiveData
+import com.masticshell.android.files.util.Loading
 import com.masticshell.android.files.util.Stateful
 import com.masticshell.android.files.util.valueCompat
 import java.io.Closeable
@@ -27,12 +28,266 @@ class FileListViewModel : ViewModel() {
     private val trailLiveData = TrailLiveData()
     val hasTrail: Boolean
         get() = trailLiveData.value != null
+    val currentTrailData: TrailData?
+        get() = trailLiveData.currentTrailData
     val pendingState: Parcelable?
         get() = trailLiveData.valueCompat.pendingState
 
-    fun navigateTo(lastState: Parcelable, path: Path) = trailLiveData.navigateTo(lastState, path)
+    private val _destinationLiveData = MutableLiveData(ExplorerDestination.DIRECTORY)
+    val destinationLiveData: LiveData<ExplorerDestination> = _destinationLiveData
+    val destination: ExplorerDestination
+        get() = _destinationLiveData.valueCompat
 
-    fun resetTo(path: Path) = trailLiveData.resetTo(path)
+    fun setDestination(
+        destination: ExplorerDestination,
+        canReturnHomeOnBack: Boolean? = null,
+        entryTrailIndex: Int? = null,
+        returnDestination: ExplorerDestination? = null,
+        clearReturnDestination: Boolean = false,
+        returnToCallerOnBack: Boolean? = null
+    ) {
+        if (_destinationLiveData.value != destination) {
+            _destinationLiveData.value = destination
+        }
+        val active = activeTabOrNull()
+        if (active != null) {
+            active.destination = destination
+            if (canReturnHomeOnBack != null) {
+                active.canReturnHomeOnBack = canReturnHomeOnBack
+            }
+            if (entryTrailIndex != null) {
+                active.entryTrailIndex = entryTrailIndex
+            }
+            when {
+                destination == ExplorerDestination.HOME || clearReturnDestination ->
+                    active.returnDestination = null
+                returnDestination != null -> active.returnDestination = returnDestination
+            }
+            if (returnToCallerOnBack != null) {
+                active.returnToCallerOnBack = returnToCallerOnBack
+            }
+            publishTabs()
+        }
+    }
+
+    private var nextTabId = 1L
+    private val tabs = mutableListOf<ExplorerTab>()
+    private val _tabsLiveData = MutableLiveData<List<ExplorerTab>>(emptyList())
+    val tabsLiveData: LiveData<List<ExplorerTab>> = _tabsLiveData
+    private val _activeTabIndexLiveData = MutableLiveData(0)
+    val activeTabIndexLiveData: LiveData<Int> = _activeTabIndexLiveData
+
+    val activeTabIndex: Int
+        get() = _activeTabIndexLiveData.valueCompat
+
+    val activeTabCanReturnHome: Boolean
+        get() = activeTabOrNull()?.canReturnHomeOnBack == true
+
+    val activeTabEntryTrailIndex: Int
+        get() = activeTabOrNull()?.entryTrailIndex ?: -1
+
+    val activeTabReturnDestination: ExplorerDestination?
+        get() = activeTabOrNull()?.returnDestination
+
+    val activeTabReturnToCaller: Boolean
+        get() = activeTabOrNull()?.returnToCallerOnBack == true
+
+    fun setActiveTabCanReturnHome(canReturn: Boolean) {
+        activeTabOrNull()?.canReturnHomeOnBack = canReturn
+    }
+
+    fun setActiveTabEntryTrailIndex(index: Int) {
+        activeTabOrNull()?.entryTrailIndex = index
+    }
+
+    /**
+     * True when Back should climb one directory up (never walking above the visible breadcrumb
+     * root into /storage/emulated, /storage, or /, and respecting Home folder entry points).
+     */
+    val canNavigateUpWithinTab: Boolean
+        get() {
+            if (!canNavigateUpBreadcrumb) return false
+            val trail = trailLiveData.currentTrailData ?: return false
+            val entryIdx = activeTabEntryTrailIndex
+            if (entryIdx >= 0 && trail.currentIndex <= entryIdx) {
+                return false
+            }
+            return true
+        }
+
+    fun navigateUpSafely(respectEntryPoint: Boolean = true): Boolean {
+        if (!canNavigateUpBreadcrumb) return false
+        val trail = trailLiveData.currentTrailData ?: return false
+        if (respectEntryPoint) {
+            val entryIdx = activeTabEntryTrailIndex
+            if (entryIdx >= 0 && trail.currentIndex <= entryIdx) {
+                return false
+            }
+        }
+        return trailLiveData.navigateUp().also { moved ->
+            if (moved) {
+                activeTabOrNull()?.let { tab ->
+                    trailLiveData.currentTrailData?.let { newTrail ->
+                        tab.trailData = newTrail
+                        if (tab.entryTrailIndex >= 0 && newTrail.currentIndex < tab.entryTrailIndex) {
+                            tab.entryTrailIndex = newTrail.currentIndex
+                        }
+                    }
+                    publishTabs()
+                }
+            }
+        }
+    }
+
+    fun ensureInitialTab(
+        initialDestination: ExplorerDestination,
+        initialPath: Path,
+        title: String,
+        canReturnHome: Boolean,
+        entryTrailIndex: Int = -1,
+        returnToCallerOnBack: Boolean = false
+    ) {
+        if (tabs.isNotEmpty()) return
+        val trail = trailLiveData.currentTrailData ?: TrailData.of(initialPath).also {
+            trailLiveData.setTrailData(it)
+        }
+        tabs += ExplorerTab(
+            id = nextTabId++,
+            destination = initialDestination,
+            trailData = trail,
+            title = title,
+            canReturnHomeOnBack = canReturnHome,
+            entryTrailIndex = entryTrailIndex,
+            returnToCallerOnBack = returnToCallerOnBack
+        )
+        _activeTabIndexLiveData.value = 0
+        _destinationLiveData.value = initialDestination
+        publishTabs()
+    }
+
+    fun openNewTab(
+        destination: ExplorerDestination,
+        path: Path,
+        title: String,
+        currentScrollState: Parcelable?,
+        canReturnHome: Boolean = destination != ExplorerDestination.HOME
+    ): Boolean {
+        if (tabs.size >= MAX_TABS) return false
+        snapshotActiveTab(currentScrollState)
+        val trail = TrailData.of(path)
+        tabs += ExplorerTab(
+            id = nextTabId++,
+            destination = destination,
+            trailData = trail,
+            title = title,
+            canReturnHomeOnBack = canReturnHome
+        )
+        val newIndex = tabs.lastIndex
+        _activeTabIndexLiveData.value = newIndex
+        trailLiveData.setTrailData(trail)
+        _destinationLiveData.value = destination
+        publishTabs()
+        return true
+    }
+
+    fun switchTab(index: Int, currentScrollState: Parcelable?): Parcelable? {
+        if (index !in tabs.indices || index == activeTabIndex) return null
+        snapshotActiveTab(currentScrollState)
+        val target = tabs[index]
+        _activeTabIndexLiveData.value = index
+        trailLiveData.setTrailData(target.trailData)
+        _destinationLiveData.value = target.destination
+        publishTabs()
+        return target.scrollState
+    }
+
+    fun closeTab(index: Int): Parcelable? {
+        if (tabs.size <= 1 || index !in tabs.indices) return null
+        val wasActive = index == activeTabIndex
+        tabs.removeAt(index)
+        val newActive = when {
+            index < activeTabIndex -> activeTabIndex - 1
+            activeTabIndex >= tabs.size -> tabs.lastIndex
+            else -> activeTabIndex
+        }
+        _activeTabIndexLiveData.value = newActive
+        val restoredState = if (wasActive) {
+            val target = tabs[newActive]
+            trailLiveData.setTrailData(target.trailData)
+            _destinationLiveData.value = target.destination
+            target.scrollState
+        } else {
+            null
+        }
+        publishTabs()
+        return restoredState
+    }
+
+    fun syncActiveTab(title: String) {
+        val active = activeTabOrNull() ?: return
+        val currentTrail = trailLiveData.currentTrailData
+        var changed = false
+        if (currentTrail != null && active.trailData !== currentTrail) {
+            active.trailData = currentTrail
+            changed = true
+        }
+        if (active.destination != destination) {
+            active.destination = destination
+            changed = true
+        }
+        if (active.title != title) {
+            active.title = title
+            changed = true
+        }
+        if (changed) {
+            publishTabs()
+        }
+    }
+
+    private fun snapshotActiveTab(scrollState: Parcelable?) {
+        val active = activeTabOrNull() ?: return
+        trailLiveData.currentTrailData?.let { active.trailData = it }
+        active.destination = destination
+        active.scrollState = scrollState
+    }
+
+    private fun activeTabOrNull(): ExplorerTab? = tabs.getOrNull(activeTabIndex)
+
+    private fun publishTabs() {
+        _tabsLiveData.value = tabs.toList()
+    }
+
+    var cachedRecents: List<FileItem> = emptyList()
+    var cachedFavorites: List<FileItem> = emptyList()
+    var lastDirectoryPath: Path? = null
+    var lastDirectoryFiles: List<FileItem>? = null
+
+    fun navigateTo(lastState: Parcelable, path: Path) {
+        trailLiveData.navigateTo(lastState, path)
+        if (_destinationLiveData.value != ExplorerDestination.DIRECTORY) {
+            _destinationLiveData.value = ExplorerDestination.DIRECTORY
+        }
+        activeTabOrNull()?.let { tab ->
+            trailLiveData.currentTrailData?.let { newTrail ->
+                tab.trailData = newTrail
+                // If user manually tapped an ancestor in breadcrumb above entryTrailIndex,
+                // adjust entryTrailIndex down so Back behaves naturally from there.
+                if (tab.entryTrailIndex >= 0 && newTrail.currentIndex < tab.entryTrailIndex) {
+                    tab.entryTrailIndex = newTrail.currentIndex
+                }
+            }
+            tab.destination = ExplorerDestination.DIRECTORY
+            publishTabs()
+        }
+    }
+
+    fun resetTo(path: Path) {
+        trailLiveData.resetTo(path)
+        activeTabOrNull()?.let { tab ->
+            trailLiveData.currentTrailData?.let { tab.trailData = it }
+            publishTabs()
+        }
+    }
 
     fun navigateUp(): Boolean = trailLiveData.navigateUp()
 
@@ -62,11 +317,11 @@ class FileListViewModel : ViewModel() {
     }
 
     private val _fileListLiveData =
-        FileListSwitchMapLiveData(currentPathLiveData, _searchStateLiveData)
+        FileListSwitchMapLiveData(currentPathLiveData, _searchStateLiveData, _destinationLiveData)
     val fileListLiveData: LiveData<Stateful<List<FileItem>>>
         get() = _fileListLiveData
     val fileListStateful: Stateful<List<FileItem>>
-        get() = _fileListLiveData.valueCompat
+        get() = _fileListLiveData.value ?: Loading(emptyList())
 
     fun reload() {
         val path = currentPath
@@ -238,34 +493,50 @@ class FileListViewModel : ViewModel() {
     }
 
     companion object {
+        const val MAX_TABS = 10
         private val _pasteStateLiveData = MutableLiveData(PasteState())
     }
 
     private class FileListSwitchMapLiveData(
         private val pathLiveData: LiveData<Path>,
-        private val searchStateLiveData: LiveData<SearchState>
+        private val searchStateLiveData: LiveData<SearchState>,
+        private val destinationLiveData: LiveData<ExplorerDestination>
     ) : MediatorLiveData<Stateful<List<FileItem>>>(), Closeable {
         private var liveData: CloseableLiveData<Stateful<List<FileItem>>>? = null
+        private var activePath: Path? = null
+        private var activeSearch: SearchState? = null
 
         init {
             addSource(pathLiveData) { updateSource() }
             addSource(searchStateLiveData) { updateSource() }
+            addSource(destinationLiveData) { updateSource() }
         }
 
         private fun updateSource() {
+            val dest = destinationLiveData.value ?: ExplorerDestination.DIRECTORY
+            val searchState = searchStateLiveData.value ?: SearchState(false, "")
+            val needsLoader = dest == ExplorerDestination.DIRECTORY ||
+                (dest == ExplorerDestination.HOME && searchState.isSearching)
+            if (!needsLoader) {
+                return
+            }
+            val path = pathLiveData.value ?: return
+            if (liveData != null && activePath == path && activeSearch == searchState) {
+                return
+            }
             liveData?.let {
                 removeSource(it)
                 it.close()
             }
-            val path = pathLiveData.valueCompat
-            val searchState = searchStateLiveData.valueCompat
-            val liveData = if (searchState.isSearching) {
+            activePath = path
+            activeSearch = searchState
+            val newLiveData = if (searchState.isSearching) {
                 SearchFileListLiveData(path, searchState.query)
             } else {
                 FileListLiveData(path)
             }
-            this.liveData = liveData
-            addSource(liveData) { value = it }
+            this.liveData = newLiveData
+            addSource(newLiveData) { value = it }
         }
 
         fun reload() {
@@ -280,6 +551,8 @@ class FileListViewModel : ViewModel() {
                 removeSource(it)
                 it.close()
                 this.liveData = null
+                activePath = null
+                activeSearch = null
             }
         }
     }

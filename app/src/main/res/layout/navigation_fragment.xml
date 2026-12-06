@@ -13,48 +13,71 @@
     android:layout_height="match_parent"
     android:orientation="vertical">
 
-    <!-- MD3 Brand header -->
-    <LinearLayout
+    <!-- Fixed clickable MD3 Home header button (replaces static "Files" brand row) -->
+    <FrameLayout
         android:id="@+id/brandHeader"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="20dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="14dp"
-        android:paddingBottom="10dp">
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp">
 
         <com.google.android.material.card.MaterialCardView
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            app:cardBackgroundColor="?colorPrimary"
-            app:cardCornerRadius="12dp"
+            android:id="@+id/homeHeaderButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="@drawable/tv_focus_foreground"
+            app:cardBackgroundColor="@android:color/transparent"
+            app:cardCornerRadius="18dp"
             app:cardElevation="0dp"
             app:strokeWidth="0dp">
 
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_gravity="center"
-                android:importantForAccessibility="no"
-                android:src="@drawable/directory_icon_white_24dp"
-                app:tint="?colorOnPrimary" />
-        </com.google.android.material.card.MaterialCardView>
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="8dp"
+                android:paddingTop="7dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="7dp">
 
-        <TextView
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontFamily="sans-serif-medium"
-            android:letterSpacing="-0.01"
-            android:maxLines="1"
-            android:text="@string/app_name"
-            android:textColor="?android:textColorPrimary"
-            android:textSize="18sp" />
-    </LinearLayout>
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="38dp"
+                    android:layout_height="38dp"
+                    app:cardBackgroundColor="?colorPrimary"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:layout_gravity="center"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/directory_icon_white_24dp"
+                        app:tint="?colorOnPrimary" />
+                </com.google.android.material.card.MaterialCardView>
+
+                <TextView
+                    android:id="@+id/homeHeaderTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="-0.01"
+                    android:maxLines="1"
+                    android:text="@string/home_title"
+                    android:textColor="?android:textColorPrimary"
+                    android:textSize="17sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+    </FrameLayout>
 
     <com.masticshell.android.files.navigation.NavigationRecyclerView
         android:id="@+id/recyclerView"
@@ -86,12 +109,13 @@
             android:background="?colorOutlineVariant" />
 
         <com.google.android.material.card.MaterialCardView
-            android:id="@+id/ftpServerButton"
+            android:id="@+id/extraFeaturesButton"
             android:layout_width="match_parent"
             android:layout_height="40dp"
             android:layout_marginBottom="6dp"
             android:clickable="true"
             android:focusable="true"
+            android:foreground="@drawable/tv_focus_foreground"
             app:cardBackgroundColor="?colorSurfaceContainerHigh"
             app:cardCornerRadius="12dp"
             app:cardElevation="0dp"
@@ -109,7 +133,7 @@
                     android:layout_width="18dp"
                     android:layout_height="18dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/shared_directory_icon_white_24dp"
+                    android:src="@drawable/ic_extras_white_24dp"
                     app:tint="?colorOnSurfaceVariant" />
 
                 <TextView
@@ -120,7 +144,7 @@
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"
-                    android:text="@string/navigation_ftp_server"
+                    android:text="@string/extra_features_title"
                     android:textColor="?android:textColorPrimary"
                     android:textSize="13sp" />
             </LinearLayout>

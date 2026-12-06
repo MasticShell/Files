@@ -48,6 +48,7 @@ import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.PdfDisplayModeDialogBinding
 import com.masticshell.android.files.databinding.PdfTextInputDialogBinding
 import com.masticshell.android.files.databinding.PdfViewerActivityBinding
+import com.masticshell.android.files.logging.AppLogStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -112,6 +113,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         }
         PdfViewerThemeHelper.applyTheme(this, runtimeConfig)
         super.onCreate(savedInstanceState)
+        AppLogStore.initialize(applicationContext, isPdfProcess = true)
 
         if (runtimeConfig.isSecureScreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -644,6 +646,12 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 updateTaskLabel(source.displayName)
                 openDocumentWithPassword(source, password = null)
             } catch (e: Exception) {
+                AppLogStore.logError(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Failed to load PDF: ${extraPath ?: uri}",
+                    e
+                )
                 showError(e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
             }
         }
@@ -698,6 +706,11 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 if (initialPage > 0) {
                     showResumePill(initialPage + 1)
                 }
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Opened PDF (${opened.pageCount} pages): ${source.displayPath ?: source.displayName}"
+                )
             } catch (e: PdfPasswordRequiredException) {
                 binding.loadingContainer.isVisible = false
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -706,6 +719,12 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     showPasswordDialog(source, isWrongPassword = e.isWrongPassword)
                 }
             } catch (e: Exception) {
+                AppLogStore.logError(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Failed to open PDF: ${source.displayPath ?: source.originalUri}",
+                    e
+                )
                 showError(e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
             }
         }
@@ -1197,10 +1216,18 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private fun persistReadingStateNow() {
         val key = stateKey ?: return
         if (engine == null) return
+        val src = loadedSource
         val state = PdfReadingState(
             lastPageIndex = currentPageIndex,
             displayMode = currentDisplayMode,
-            coverPage = currentCoverPage
+            coverPage = currentCoverPage,
+            displayName = src?.displayName?.takeIf { it.isNotBlank() }
+                ?: intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME),
+            displayPath = src?.displayPath
+                ?: intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH),
+            uriString = (src?.originalUri ?: sourceUri ?: intent?.data)?.toString(),
+            fileSize = src?.fileSize
+                ?: (intent?.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) ?: -1L)
         )
         PdfReadingStateStore.save(this, key, state)
     }

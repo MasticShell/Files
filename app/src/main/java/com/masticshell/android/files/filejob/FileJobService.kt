@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import androidx.annotation.MainThread
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.MutableLiveData
 import java8.nio.file.Path
 import com.masticshell.android.files.file.MimeType
 import com.masticshell.android.files.provider.common.PosixFileModeBit
@@ -68,8 +70,40 @@ class FileJobService : Service() {
 
     private fun cancelJob(id: Int) {
         synchronized(runningJobs) {
-            runningJobs.removeFirst { it.key.id == id }?.value?.cancel(true)
+            val entry = runningJobs.removeFirst { it.key.id == id }
+            entry?.key?.setPaused(false)
+            entry?.value?.cancel(true)
             updateWakeWifiLockLocked()
+        }
+        removeJobSnapshot(id)
+    }
+
+    private fun togglePauseJob(id: Int) {
+        val job = synchronized(runningJobs) {
+            runningJobs.keys.find { it.id == id }
+        }
+        job?.togglePaused()
+    }
+
+    private fun setJobPaused(id: Int, paused: Boolean) {
+        val job = synchronized(runningJobs) {
+            runningJobs.keys.find { it.id == id }
+        }
+        job?.setPaused(paused)
+    }
+
+    internal fun updateJobSnapshot(snapshot: FileJobSnapshot) {
+        synchronized(snapshotsLock) {
+            snapshots[snapshot.id] = snapshot
+            _activeJobsLiveData.postValue(snapshots.values.toList())
+        }
+    }
+
+    internal fun removeJobSnapshot(id: Int) {
+        synchronized(snapshotsLock) {
+            if (snapshots.remove(id) != null) {
+                _activeJobsLiveData.postValue(snapshots.values.toList())
+            }
         }
     }
 
@@ -96,6 +130,11 @@ class FileJobService : Service() {
         private var instance: FileJobService? = null
 
         private val pendingJobs = mutableListOf<FileJob>()
+
+        private val snapshotsLock = Any()
+        private val snapshots = LinkedHashMap<Int, FileJobSnapshot>()
+        private val _activeJobsLiveData = MutableLiveData<List<FileJobSnapshot>>(emptyList())
+        val activeJobsLiveData: LiveData<List<FileJobSnapshot>> = _activeJobsLiveData
 
         val runningJobCount: Int
             @MainThread
@@ -199,6 +238,14 @@ class FileJobService : Service() {
         fun cancelJob(id: Int) {
             pendingJobs.removeFirst { it.id == id }
             instance?.cancelJob(id)
+        }
+
+        fun togglePauseJob(id: Int) {
+            instance?.togglePauseJob(id)
+        }
+
+        fun setJobPaused(id: Int, paused: Boolean) {
+            instance?.setJobPaused(id, paused)
         }
     }
 }

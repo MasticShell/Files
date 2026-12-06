@@ -342,6 +342,158 @@
                         </me.zhanghai.android.foregroundcompat.ForegroundLinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:cardPreventCornerOverlap="false">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingTop="@dimen/list_vertical_padding"
+                        android:paddingBottom="@dimen/list_vertical_padding">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="?listPreferredItemHeightSmall"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingStart="?android:listPreferredItemPaddingStart"
+                            android:paddingEnd="?android:listPreferredItemPaddingEnd">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:text="@string/about_logs_title"
+                                android:textAppearance="@style/TextAppearance.AppCompat.Body2"
+                                android:textColor="?android:textColorSecondary" />
+                        </LinearLayout>
+
+                        <me.zhanghai.android.foregroundcompat.ForegroundLinearLayout
+                            android:id="@+id/activityLogLayout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?selectableItemBackground"
+                            android:gravity="center_vertical"
+                            android:minHeight="?listPreferredItemHeightSmall"
+                            android:orientation="horizontal"
+                            android:paddingStart="?android:listPreferredItemPaddingStart"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="?android:listPreferredItemPaddingEnd"
+                            android:paddingBottom="8dp">
+
+                            <ImageView
+                                android:layout_width="@dimen/icon_size"
+                                android:layout_height="@dimen/icon_size"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/text_file_icon_white_24dp"
+                                app:tint="?colorControlNormal" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="@dimen/content_start_from_screen_edge_margin_minus_24dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/activityLogTitle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="@string/about_activity_log_title"
+                                    android:textAppearance="?textAppearanceListItem" />
+
+                                <TextView
+                                    android:id="@+id/activityLogSummary"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:maxLines="2"
+                                    android:text="@string/about_activity_log_summary"
+                                    android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
+                            </LinearLayout>
+
+                            <ImageButton
+                                android:id="@+id/activityLogShareButton"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
+                                android:layout_marginStart="4dp"
+                                android:background="?selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/log_viewer_action_share"
+                                android:padding="8dp"
+                                android:src="@drawable/ic_pdf_share_24dp"
+                                app:tint="?colorControlNormal" />
+                        </me.zhanghai.android.foregroundcompat.ForegroundLinearLayout>
+
+                        <me.zhanghai.android.foregroundcompat.ForegroundLinearLayout
+                            android:id="@+id/errorLogLayout"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?selectableItemBackground"
+                            android:gravity="center_vertical"
+                            android:minHeight="?listPreferredItemHeightSmall"
+                            android:orientation="horizontal"
+                            android:paddingStart="?android:listPreferredItemPaddingStart"
+                            android:paddingTop="8dp"
+                            android:paddingEnd="?android:listPreferredItemPaddingEnd"
+                            android:paddingBottom="8dp">
+
+                            <ImageView
+                                android:layout_width="@dimen/icon_size"
+                                android:layout_height="@dimen/icon_size"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/information_icon_white_24dp"
+                                app:tint="?colorError" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="@dimen/content_start_from_screen_edge_margin_minus_24dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/errorLogTitle"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:maxLines="1"
+                                    android:text="@string/about_error_log_title"
+                                    android:textAppearance="?textAppearanceListItem" />
+
+                                <TextView
+                                    android:id="@+id/errorLogSummary"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:ellipsize="end"
+                                    android:maxLines="2"
+                                    android:text="@string/about_error_log_summary"
+                                    android:textAppearance="@style/TextAppearance.AppCompat.Caption" />
+                            </LinearLayout>
+
+                            <ImageButton
+                                android:id="@+id/errorLogShareButton"
+                                android:layout_width="40dp"
+                                android:layout_height="40dp"
+                                android:layout_marginStart="4dp"
+                                android:background="?selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/log_viewer_action_share"
+                                android:padding="8dp"
+                                android:src="@drawable/ic_pdf_share_24dp"
+                                app:tint="?colorControlNormal" />
+                        </me.zhanghai.android.foregroundcompat.ForegroundLinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
     </com.masticshell.android.files.ui.CoordinatorScrollingFrameLayout>

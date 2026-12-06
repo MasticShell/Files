@@ -12,6 +12,13 @@
     tools:ignore="AlwaysShowAction">
 
     <item
+        android:id="@+id/action_favorite"
+        android:icon="@drawable/ic_star_outline_control_normal_24dp"
+        android:orderInCategory="100"
+        android:title="@string/action_add_favorite"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_cut"
         android:alphabeticShortcut="x"
         android:icon="@drawable/cut_icon_control_normal_24dp"

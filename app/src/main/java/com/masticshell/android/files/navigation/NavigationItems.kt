@@ -17,17 +17,20 @@ import java8.nio.file.Path
 import java8.nio.file.Paths
 import com.masticshell.android.files.R
 import com.masticshell.android.files.about.AboutActivity
+import com.masticshell.android.files.app.application
 import com.masticshell.android.files.compat.getDescriptionCompat
 import com.masticshell.android.files.compat.isPrimaryCompat
 import com.masticshell.android.files.compat.pathCompat
 import com.masticshell.android.files.file.JavaFile
 import com.masticshell.android.files.file.asFileSize
+import com.masticshell.android.files.filelist.ExplorerDestination
 import com.masticshell.android.files.ftpserver.FtpServerActivity
 import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.settings.SettingsActivity
 import com.masticshell.android.files.settings.StandardDirectoryListActivity
 import com.masticshell.android.files.storage.AddStorageDialogActivity
 import com.masticshell.android.files.storage.FileSystemRoot
+import com.masticshell.android.files.storage.RemovableVolumePrefsStore
 import com.masticshell.android.files.storage.Storage
 import com.masticshell.android.files.storage.StorageVolumeListLiveData
 import com.masticshell.android.files.util.createIntent
@@ -39,6 +42,9 @@ import com.masticshell.android.files.util.valueCompat
 val navigationItems: List<NavigationItem?>
     get() =
         mutableListOf<NavigationItem?>().apply {
+            add(FavoritesDestinationItem())
+            add(TrashDestinationItem())
+            add(null)
             addAll(storageItems)
             if (Environment::class.supportsExternalStorageManager()) {
                 // Starting with R, we can get read/write access to non-primary storage volumes with
@@ -67,8 +73,44 @@ private val storageItems: List<NavigationItem>
             if (it.path != null) PathStorageItem(it) else IntentStorageItem(it)
         }
 
+private class FavoritesDestinationItem : NavigationItem() {
+    override val id: Long = -1002L
+
+    @DrawableRes
+    override val iconRes: Int = R.drawable.ic_star_white_24dp
+
+    override fun getTitle(context: Context): String = context.getString(R.string.favorites_title)
+
+    override fun isChecked(listener: Listener): Boolean =
+        listener.currentDestination == ExplorerDestination.FAVORITES
+
+    override fun onClick(listener: Listener) {
+        listener.navigateToFavorites()
+        listener.closeNavigationDrawer()
+    }
+}
+
+private class TrashDestinationItem : NavigationItem() {
+    override val id: Long = -1003L
+
+    @DrawableRes
+    override val iconRes: Int = R.drawable.ic_trash_white_24dp
+
+    override fun getTitle(context: Context): String = context.getString(R.string.trash_title)
+
+    override fun isChecked(listener: Listener): Boolean =
+        listener.currentDestination == ExplorerDestination.TRASH
+
+    override fun onClick(listener: Listener) {
+        listener.navigateToTrash()
+        listener.closeNavigationDrawer()
+    }
+}
+
 private abstract class PathItem(val path: Path) : NavigationItem() {
-    override fun isChecked(listener: Listener): Boolean = listener.currentPath == path
+    override fun isChecked(listener: Listener): Boolean =
+        listener.currentDestination == ExplorerDestination.DIRECTORY &&
+            listener.currentPath == path
 
     override fun onClick(listener: Listener) {
         if (this is NavigationRoot) {
@@ -148,12 +190,18 @@ private class StorageVolumeItem(
 
     override val iconRes: Int
         @DrawableRes
-        get() = R.drawable.sd_card_icon_white_24dp
+        get() = RemovableVolumePrefsStore.resolveIconRes(application, storageVolume)
 
-    override fun getTitle(context: Context): String = storageVolume.getDescriptionCompat(context)
+    override fun getTitle(context: Context): String =
+        RemovableVolumePrefsStore.resolveDisplayName(context, storageVolume)
 
     override fun getSubtitle(context: Context): String? =
         getStorageSubtitle(storageVolume.pathCompat, context)
+
+    override fun onLongClick(listener: Listener): Boolean {
+        listener.onRemovableVolumeLongClick(storageVolume)
+        return true
+    }
 
     override fun getName(context: Context): String = getTitle(context)
 }
@@ -230,10 +278,17 @@ private class StandardDirectoryItem(
 val standardDirectories: List<StandardDirectory>
     get() {
         val settingsMap = Settings.STANDARD_DIRECTORY_SETTINGS.valueCompat.associateBy { it.id }
-        return defaultStandardDirectories.map {
+        val configured = defaultStandardDirectories.map {
             val settings = settingsMap[it.key]
             if (settings != null) it.withSettings(settings) else it
         }
+        val orderRaw = Settings.STANDARD_DIRECTORY_ORDER.value.orEmpty()
+        if (orderRaw.isBlank()) return configured
+        val orderMap = orderRaw.split('|')
+            .filter { it.isNotEmpty() }
+            .withIndex()
+            .associate { it.value to it.index }
+        return configured.sortedBy { orderMap[it.key] ?: Int.MAX_VALUE }
     }
 
 private const val relativePathSeparator = ":"
@@ -274,7 +329,8 @@ private val DEFAULT_STANDARD_DIRECTORIES = listOf(
     ),
     StandardDirectory(
         R.drawable.document_icon_white_24dp, R.string.navigation_standard_directory_documents,
-        Environment.DIRECTORY_DOCUMENTS, false),
+        Environment.DIRECTORY_DOCUMENTS, true
+    ),
     StandardDirectory(
         R.drawable.download_icon_white_24dp, R.string.navigation_standard_directory_downloads,
         Environment.DIRECTORY_DOWNLOADS, true
@@ -338,7 +394,7 @@ private class BookmarkDirectoryItem(
         get() = bookmarkDirectory.id
 
     @DrawableRes
-    override val iconRes: Int = R.drawable.directory_icon_white_24dp
+    override val iconRes: Int = R.drawable.ic_menu_bookmark_24dp
 
     override fun getTitle(context: Context): String = bookmarkDirectory.name
 

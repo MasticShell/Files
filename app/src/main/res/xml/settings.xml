@@ -58,13 +58,42 @@
             android:entries="@array/settings_file_name_ellipsize_entries"
             android:entryValues="@array/pref_entry_values_file_name_ellipsize"
             app:useSimpleSummaryProvider="true" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_show_tabs_on_phone"
+            android:title="@string/settings_show_tabs_on_phone_title"
+            android:summary="@string/settings_show_tabs_on_phone_summary"
+            android:defaultValue="@bool/pref_default_value_show_tabs_on_phone" />
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_behavior_title">
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_start_on_home"
+            android:title="@string/settings_start_on_home_title"
+            android:summary="@string/settings_start_on_home_summary"
+            android:defaultValue="@bool/pref_default_value_start_on_home" />
+
         <com.masticshell.android.files.settings.DefaultDirectoryPreference
             android:key="@string/pref_key_file_list_default_directory"
             android:title="@string/settings_default_directory_title"
+            app:useSimpleSummaryProvider="true" />
+
+        <Preference
+            android:key="@string/pref_key_storage_analyzer"
+            android:title="@string/settings_storage_analyzer_title" />
+
+        <Preference
+            android:key="@string/pref_key_default_apps"
+            android:title="@string/settings_default_apps_title"
+            android:summary="@string/settings_default_apps_summary" />
+
+        <rikka.preference.SimpleMenuPreference
+            android:key="@string/pref_key_trash_retention_days"
+            android:title="@string/settings_trash_retention_title"
+            android:defaultValue="@string/pref_default_value_trash_retention_days"
+            android:entries="@array/settings_trash_retention_entries"
+            android:entryValues="@array/pref_entry_values_trash_retention_days"
             app:useSimpleSummaryProvider="true" />
 
         <com.masticshell.android.files.settings.StoragesPreference
@@ -143,9 +172,28 @@
             android:defaultValue="@bool/pref_default_value_pdf_viewer_haptic_feedback"
             android:dependency="@string/pref_key_use_built_in_pdf_viewer" />
 
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_pdf_launcher_icon"
+            android:title="@string/settings_pdf_launcher_icon_title"
+            android:summary="@string/settings_pdf_launcher_icon_summary"
+            android:defaultValue="@bool/pref_default_value_pdf_launcher_icon" />
+
         <Preference
             android:key="@string/pref_key_pdf_viewer_clear_history"
             android:title="@string/settings_pdf_viewer_clear_history_title"
             android:summary="@string/settings_pdf_viewer_clear_history_summary" />
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_backup_title">
+
+        <Preference
+            android:key="@string/pref_key_backup_export"
+            android:title="@string/settings_backup_export_title"
+            android:summary="@string/settings_backup_export_summary" />
+
+        <Preference
+            android:key="@string/pref_key_backup_import"
+            android:title="@string/settings_backup_import_title"
+            android:summary="@string/settings_backup_import_summary" />
     </PreferenceCategory>
 </PreferenceScreen>
