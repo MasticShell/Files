@@ -58,6 +58,14 @@ val FileItem.listablePath: Path
 // @see PathAttributesFetcher.fetch
 val FileItem.supportsThumbnail: Boolean
     get() {
+        val allowPdfThumbnail = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Settings.SHOW_PDF_THUMBNAIL.valueCompat
+        } else {
+            Settings.SHOW_PDF_THUMBNAIL_PRE_28.valueCompat
+        }
+        if (mimeType.isPdf && !allowPdfThumbnail) {
+            return false
+        }
         if (path.isDocumentPath && attributes.documentSupportsThumbnail) {
             return true
         }
@@ -72,9 +80,7 @@ val FileItem.supportsThumbnail: Boolean
             mimeType.isApk && path.isGetPackageArchiveInfoCompatible -> true
             mimeType.isImage -> true
             mimeType.isMedia && path.isMediaMetadataRetrieverCompatible -> true
-            mimeType.isPdf && (path.isLinuxPath || path.isDocumentPath) ->
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    || Settings.SHOW_PDF_THUMBNAIL_PRE_28.valueCompat
+            mimeType.isPdf && (path.isLinuxPath || path.isDocumentPath) -> allowPdfThumbnail
             else -> false
         }
     }

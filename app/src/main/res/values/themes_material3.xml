@@ -15,8 +15,18 @@
     <style name="Base.Theme.MaterialFiles.Material3" parent="Platform.Theme.MaterialFiles.Material3">
 
         <item name="actionBarTheme">@style/ThemeOverlay.MaterialFiles.ActionBar</item>
-        <item name="actionBarPopupTheme">@style/ThemeOverlay.MaterialFiles.ActionBarPopup</item>
+        <item name="actionBarPopupTheme">@style/ThemeOverlay.MaterialFiles.Material3.ActionBarPopup</item>
+        <item name="colorSurface">@color/md3_surface</item>
+        <item name="colorSurfaceDim">@color/md3_surface_container</item>
+        <item name="colorSurfaceBright">@color/md3_surface_container_highest</item>
+        <item name="colorSurfaceContainerLowest">@color/md3_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/md3_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/md3_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/md3_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/md3_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/md3_outline_variant</item>
         <item name="android:colorBackground">?colorSurface</item>
+        <item name="android:windowBackground">?colorSurface</item>
         <item name="dropDownListViewStyle">@style/Widget.MaterialFiles.ListView.DropDown</item>
         <!-- https://developer.android.com/training/tv/start/start#transition-color -->
         <item name="android:windowAllowEnterTransitionOverlap">true</item>
@@ -30,9 +40,13 @@
         <item name="android:textAppearanceListItem">?textAppearanceListItem</item>
         <item name="textAppearanceListItemSmall">@style/TextAppearance.MaterialFiles.Material3.ListItemSmall</item>
         <item name="android:textAppearanceListItemSmall">?textAppearanceListItemSmall</item>
-        <item name="floatingActionButtonStyle">?floatingActionButtonSecondaryStyle</item>
+        <item name="floatingActionButtonStyle">?floatingActionButtonPrimaryStyle</item>
         <item name="materialCardViewStyle">@style/Widget.MaterialFiles.CardView</item>
         <item name="navigationViewStyle">@style/Widget.MaterialFiles.Material3.NavigationView</item>
+        <item name="popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu.Overflow</item>
+        <item name="listPopupWindowStyle">@style/Widget.MaterialFiles.Material3.ListPopupWindow</item>
         <item name="simpleMenuPreferenceStyle">@style/Preference.MaterialFiles.Material3.SimpleMenuPreference</item>
         <item name="switchPreferenceCompatStyle">@style/Preference.MaterialFiles.Material3.SwitchPreferenceCompat</item>
         <item name="tabStyle">@style/Widget.MaterialFiles.Material3.TabLayout</item>
@@ -69,7 +83,7 @@
     <style name="Base.Theme.MaterialFiles.Material3.Immersive" parent="Platform.Theme.MaterialFiles.Material3.Immersive">
 
         <item name="actionBarTheme">@style/ThemeOverlay.MaterialFiles.ActionBar</item>
-        <item name="actionBarPopupTheme">@style/ThemeOverlay.MaterialFiles.ActionBarPopup</item>
+        <item name="actionBarPopupTheme">@style/ThemeOverlay.MaterialFiles.Material3.ActionBarPopup</item>
         <item name="android:colorBackground">?colorSurface</item>
         <item name="dropDownListViewStyle">@style/Widget.MaterialFiles.ListView.DropDown</item>
         <!-- https://developer.android.com/training/tv/start/start#transition-color -->
@@ -88,6 +102,10 @@
         <item name="floatingActionButtonStyle">?floatingActionButtonSecondaryStyle</item>
         <item name="materialCardViewStyle">@style/Widget.MaterialFiles.CardView</item>
         <item name="navigationViewStyle">@style/Widget.MaterialFiles.Material3.NavigationView</item>
+        <item name="popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu.Overflow</item>
+        <item name="listPopupWindowStyle">@style/Widget.MaterialFiles.Material3.ListPopupWindow</item>
         <item name="simpleMenuPreferenceStyle">@style/Preference.MaterialFiles.Material3.SimpleMenuPreference</item>
         <item name="switchPreferenceCompatStyle">@style/Preference.MaterialFiles.Material3.SwitchPreferenceCompat</item>
         <item name="tabStyle">@style/Widget.MaterialFiles.Material3.TabLayout</item>

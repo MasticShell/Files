@@ -58,8 +58,6 @@ val navigationItems: List<NavigationItem?>
                 add(null)
                 addAll(bookmarkDirectoryItems)
             }
-            add(null)
-            addAll(menuItems)
         }
 
 private val storageItems: List<NavigationItem>

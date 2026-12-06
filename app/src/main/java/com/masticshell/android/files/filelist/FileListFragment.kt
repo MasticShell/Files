@@ -368,6 +368,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         Settings.FILE_LIST_SHOW_HIDDEN_FILES.observe(viewLifecycleOwner) {
             onShowHiddenFilesChanged(it)
         }
+        Settings.SHOW_PDF_THUMBNAIL.observe(viewLifecycleOwner) {
+            if (adapter.itemCount > 0) {
+                adapter.notifyItemRangeChanged(0, adapter.itemCount)
+            }
+        }
     }
 
     override fun onResume() {
@@ -385,7 +390,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         super.onCreateOptionsMenu(menu, inflater)
 
         menuBinding = MenuBinding.inflate(menu, inflater)
-        menuBinding.viewSortItem.subMenu!!.setGroupDividerEnabledCompat(true)
         setUpSearchView()
     }
 
@@ -454,94 +458,206 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 }
                 true
             }
-            R.id.action_view_list -> {
-                viewModel.viewType = FileViewType.LIST
+            R.id.action_view_sort -> {
+                showViewSortDialog()
                 true
             }
-            R.id.action_view_grid -> {
-                viewModel.viewType = FileViewType.GRID
-                true
-            }
-            R.id.action_sort_by_name -> {
-                viewModel.setSortBy(By.NAME)
-                true
-            }
-            R.id.action_sort_by_type -> {
-                viewModel.setSortBy(By.TYPE)
-                true
-            }
-            R.id.action_sort_by_size -> {
-                viewModel.setSortBy(By.SIZE)
-                true
-            }
-            R.id.action_sort_by_last_modified -> {
-                viewModel.setSortBy(By.LAST_MODIFIED)
-                true
-            }
-            R.id.action_sort_order_ascending -> {
-                viewModel.setSortOrder(
-                    if (!menuBinding.sortOrderAscendingItem.isChecked) {
-                        Order.ASCENDING
-                    } else {
-                        Order.DESCENDING
-                    }
-                )
-                true
-            }
-            R.id.action_sort_directories_first -> {
-                viewModel.setSortDirectoriesFirst(!menuBinding.sortDirectoriesFirstItem.isChecked)
-                true
-            }
-            R.id.action_view_sort_path_specific -> {
-                viewModel.isViewSortPathSpecific = !menuBinding.viewSortPathSpecificItem.isChecked
-                true
-            }
-            R.id.action_new_task -> {
-                newTask()
-                true
-            }
-            R.id.action_navigate_up -> {
-                navigateUp()
-                true
-            }
-            R.id.action_navigate_to -> {
-                showNavigateToPathDialog()
-                true
-            }
-            R.id.action_refresh -> {
-                refresh()
-                true
-            }
-            R.id.action_select_all -> {
-                selectAllFiles()
-                true
-            }
-            R.id.action_show_hidden_files -> {
-                setShowHiddenFiles(!menuBinding.showHiddenFilesItem.isChecked)
-                true
-            }
-            R.id.action_share -> {
-                share()
-                true
-            }
-            R.id.action_copy_path -> {
-                copyPath()
-                true
-            }
-            R.id.action_open_in_terminal -> {
-                openInTerminal()
-                true
-            }
-            R.id.action_add_bookmark -> {
-                addBookmark()
-                true
-            }
-            R.id.action_create_shortcut -> {
-                createShortcut()
+            R.id.action_more_options -> {
+                showMoreOptionsDialog()
                 true
             }
             else -> super.onOptionsItemSelected(item)
         }
+    }
+
+    private fun showViewSortDialog() {
+        val currentView = viewModel.viewType
+        val sortOptions = viewModel.sortOptions
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(R.string.file_list_action_view_sort)
+            .section(R.string.file_list_menu_view_section)
+            .pills(
+                com.masticshell.android.files.ui.Md3ActionSheetDialog.PillOption(
+                    label = getString(R.string.file_list_action_view_list),
+                    iconRes = R.drawable.ic_menu_view_list_24dp,
+                    selected = currentView == FileViewType.LIST,
+                    onSelect = { viewModel.viewType = FileViewType.LIST }
+                ),
+                com.masticshell.android.files.ui.Md3ActionSheetDialog.PillOption(
+                    label = getString(R.string.file_list_action_view_grid),
+                    iconRes = R.drawable.ic_pdf_grid_view_24dp,
+                    selected = currentView == FileViewType.GRID,
+                    onSelect = { viewModel.viewType = FileViewType.GRID }
+                )
+            )
+            .section(R.string.file_list_menu_sort_section)
+            .group {
+                radio(
+                    titleRes = R.string.file_list_action_sort_by_name,
+                    checked = sortOptions.by == By.NAME,
+                    onSelect = { viewModel.setSortBy(By.NAME) }
+                )
+                radio(
+                    titleRes = R.string.file_list_action_sort_by_type,
+                    checked = sortOptions.by == By.TYPE,
+                    onSelect = { viewModel.setSortBy(By.TYPE) }
+                )
+                radio(
+                    titleRes = R.string.file_list_action_sort_by_size,
+                    checked = sortOptions.by == By.SIZE,
+                    onSelect = { viewModel.setSortBy(By.SIZE) }
+                )
+                radio(
+                    titleRes = R.string.file_list_action_sort_by_last_modified,
+                    checked = sortOptions.by == By.LAST_MODIFIED,
+                    onSelect = { viewModel.setSortBy(By.LAST_MODIFIED) }
+                )
+            }
+            .section(R.string.file_list_menu_options_section)
+            .group {
+                toggle(
+                    titleRes = R.string.file_list_action_sort_order_ascending,
+                    checked = sortOptions.order == Order.ASCENDING,
+                    onCheckedChange = { checked ->
+                        viewModel.setSortOrder(if (checked) Order.ASCENDING else Order.DESCENDING)
+                    }
+                )
+                toggle(
+                    titleRes = R.string.file_list_action_sort_directories_first,
+                    checked = sortOptions.isDirectoriesFirst,
+                    onCheckedChange = { checked -> viewModel.setSortDirectoriesFirst(checked) }
+                )
+                toggle(
+                    titleRes = R.string.file_list_action_view_sort_path_specific,
+                    checked = viewModel.isViewSortPathSpecific,
+                    onCheckedChange = { checked -> viewModel.isViewSortPathSpecific = checked }
+                )
+            }
+            .show()
+    }
+
+    private fun showMoreOptionsDialog() {
+        val pickOptions = viewModel.pickOptions
+        val canSelectAll = pickOptions == null || pickOptions.allowMultiple
+        val showHidden = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
+        val title = binding.toolbar.title?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.menu_more_options)
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(title)
+            .subtitle(binding.toolbar.subtitle)
+            .section(R.string.file_list_menu_navigation_section)
+            .group {
+                action(
+                    titleRes = R.string.refresh,
+                    iconRes = R.drawable.reset_icon_white_24dp,
+                    onClick = { refresh() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_navigate_up,
+                    iconRes = R.drawable.ic_pdf_arrow_up_24dp,
+                    onClick = { navigateUp() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_navigate_to,
+                    iconRes = R.drawable.directory_icon_white_24dp,
+                    onClick = { showNavigateToPathDialog() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_new_task,
+                    iconRes = R.drawable.ic_pdf_open_in_new_24dp,
+                    onClick = { newTask() }
+                )
+            }
+            .section(R.string.file_list_menu_selection_section)
+            .group {
+                if (canSelectAll) {
+                    action(
+                        titleRes = R.string.select_all,
+                        iconRes = R.drawable.ic_pdf_select_all_24dp,
+                        onClick = { selectAllFiles() }
+                    )
+                }
+                toggle(
+                    titleRes = R.string.file_list_action_show_hidden_files,
+                    iconRes = R.drawable.ic_menu_visibility_24dp,
+                    checked = showHidden,
+                    onCheckedChange = { checked -> setShowHiddenFiles(checked) }
+                )
+            }
+            .section(R.string.file_list_menu_folder_section)
+            .group {
+                action(
+                    titleRes = R.string.share,
+                    iconRes = R.drawable.ic_pdf_share_24dp,
+                    onClick = { share() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_copy_path,
+                    iconRes = R.drawable.copy_icon_control_normal_24dp,
+                    onClick = { copyPath() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_add_bookmark,
+                    iconRes = R.drawable.ic_menu_bookmark_24dp,
+                    onClick = { addBookmark() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_create_shortcut,
+                    iconRes = R.drawable.add_icon_white_24dp,
+                    onClick = { createShortcut() }
+                )
+                action(
+                    titleRes = R.string.file_list_action_open_in_terminal,
+                    iconRes = R.drawable.ic_menu_terminal_24dp,
+                    onClick = { openInTerminal() }
+                )
+            }
+            .show()
+    }
+
+    private fun showOverlayMoreOptionsDialog() {
+        val files = viewModel.selectedFiles
+        val pickOptions = viewModel.pickOptions
+        val title = getString(R.string.file_list_select_title_format, files.size)
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(title)
+            .group {
+                if (pickOptions != null) {
+                    if (pickOptions.allowMultiple) {
+                        action(
+                            titleRes = R.string.select_all,
+                            iconRes = R.drawable.ic_pdf_select_all_24dp,
+                            onClick = { selectAllFiles() }
+                        )
+                    }
+                } else {
+                    if (files.all { it.isArchiveFile }) {
+                        action(
+                            titleRes = R.string.file_list_select_action_extract,
+                            iconRes = R.drawable.extract_icon_control_normal_24dp,
+                            onClick = { extractFiles(viewModel.selectedFiles) }
+                        )
+                    }
+                    if (!viewModel.currentPath.fileSystem.isReadOnly) {
+                        action(
+                            titleRes = R.string.file_list_select_action_archive,
+                            iconRes = R.drawable.file_icon_white_24dp,
+                            onClick = { showCreateArchiveDialog(viewModel.selectedFiles) }
+                        )
+                    }
+                    action(
+                        titleRes = R.string.share,
+                        iconRes = R.drawable.ic_pdf_share_24dp,
+                        onClick = { shareFiles(viewModel.selectedFiles) }
+                    )
+                    action(
+                        titleRes = R.string.select_all,
+                        iconRes = R.drawable.ic_pdf_select_all_24dp,
+                        onClick = { selectAllFiles() }
+                    )
+                }
+            }
+            .show()
     }
 
     fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
@@ -562,8 +678,37 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             if (menu.performShortcut(keyCode, event, 0)) {
                 return true
             }
+            if (keyCode == KeyEvent.KEYCODE_A &&
+                (viewModel.pickOptions == null || viewModel.pickOptions!!.allowMultiple)
+            ) {
+                selectAllFiles()
+                return true
+            }
         }
-        return false
+        return when (keyCode) {
+            KeyEvent.KEYCODE_L -> {
+                showNavigateToPathDialog()
+                true
+            }
+            KeyEvent.KEYCODE_R -> {
+                refresh()
+                true
+            }
+            KeyEvent.KEYCODE_A -> {
+                val pick = viewModel.pickOptions
+                if (pick == null || pick.allowMultiple) {
+                    selectAllFiles()
+                    true
+                } else {
+                    false
+                }
+            }
+            KeyEvent.KEYCODE_H -> {
+                setShowHiddenFiles(!Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat)
+                true
+            }
+            else -> false
+        }
     }
 
     private fun onPersistentDrawerOpenChanged(open: Boolean) {
@@ -681,28 +826,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!this::menuBinding.isInitialized) {
             return
         }
-        val searchViewExpanded = viewModel.isSearchViewExpanded
-        menuBinding.viewSortItem.isVisible = !searchViewExpanded
-        if (searchViewExpanded) {
-            return
-        }
-        val viewType = viewModel.viewType
-        val checkedViewTypeItem = when (viewType) {
-            FileViewType.LIST -> menuBinding.viewListItem
-            FileViewType.GRID -> menuBinding.viewGridItem
-        }
-        checkedViewTypeItem.isChecked = true
-        val sortOptions = viewModel.sortOptions
-        val checkedSortByItem = when (sortOptions.by) {
-            By.NAME -> menuBinding.sortByNameItem
-            By.TYPE -> menuBinding.sortByTypeItem
-            By.SIZE -> menuBinding.sortBySizeItem
-            By.LAST_MODIFIED -> menuBinding.sortByLastModifiedItem
-        }
-        checkedSortByItem.isChecked = true
-        menuBinding.sortOrderAscendingItem.isChecked = sortOptions.order == Order.ASCENDING
-        menuBinding.sortDirectoriesFirstItem.isChecked = sortOptions.isDirectoriesFirst
-        menuBinding.viewSortPathSpecificItem.isChecked = viewModel.isViewSortPathSpecific
+        menuBinding.viewSortItem.isVisible = !viewModel.isSearchViewExpanded
     }
 
     private fun navigateUp() {
@@ -740,11 +864,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateShowHiddenFilesMenuItem() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
-        val showHiddenFiles = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
-        menuBinding.showHiddenFilesItem.isChecked = showHiddenFiles
+        // Rendered dynamically inside Md3ActionSheetDialog.
     }
 
     private fun share() {
@@ -801,11 +921,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateSelectAllMenuItem() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
-        val pickOptions = viewModel.pickOptions
-        menuBinding.selectAllItem.isVisible = pickOptions == null || pickOptions.allowMultiple
+        // Rendered dynamically inside Md3ActionSheetDialog.
     }
 
     private fun pickFiles(files: FileItemSet) {
@@ -866,7 +982,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             menu.findItem(R.id.action_open).isVisible = isOpen
             menu.findItem(R.id.action_create).isVisible = !isOpen
-            menu.findItem(R.id.action_select_all).isVisible = pickOptions.allowMultiple
+            menu.findItem(R.id.action_more_options).isVisible = pickOptions.allowMultiple
         } else {
             overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
             overlayActionMode.setMenuResource(R.menu.file_list_select)
@@ -890,10 +1006,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 )
             menu.findItem(R.id.action_delete).isVisible = !isAnyFileReadOnly
-            val areAllFilesArchiveFiles = files.all { it.isArchiveFile }
-            menu.findItem(R.id.action_extract).isVisible = areAllFilesArchiveFiles
-            val isCurrentPathReadOnly = viewModel.currentPath.fileSystem.isReadOnly
-            menu.findItem(R.id.action_archive).isVisible = !isCurrentPathReadOnly
         }
         if (!overlayActionMode.isActive) {
             binding.appBarLayout.setExpanded(true)
@@ -935,20 +1047,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 confirmDeleteFiles(viewModel.selectedFiles)
                 true
             }
-            R.id.action_extract -> {
-                extractFiles(viewModel.selectedFiles)
-                true
-            }
-            R.id.action_archive -> {
-                showCreateArchiveDialog(viewModel.selectedFiles)
-                true
-            }
-            R.id.action_share -> {
-                shareFiles(viewModel.selectedFiles)
-                true
-            }
-            R.id.action_select_all -> {
-                selectAllFiles()
+            R.id.action_more_options -> {
+                showOverlayMoreOptionsDialog()
                 true
             }
             else -> false
@@ -1262,11 +1362,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val mimeType = file.mimeType
         if (path.isArchivePath) {
             FileJobService.open(path, mimeType, withChooser, requireContext())
+        } else if (mimeType == MimeType.PDF && !withChooser &&
+            Settings.USE_BUILT_IN_PDF_VIEWER.valueCompat
+        ) {
+            val intent = com.masticshell.android.files.viewer.pdf.PdfViewerContract
+                .createLaunchIntent(
+                    context = requireContext(),
+                    uri = path.fileProviderUri,
+                    displayName = file.name,
+                    displayPath = path.toUserFriendlyString(),
+                    fileSize = file.attributes.size()
+                )
+            startActivitySafe(intent)
         } else {
             val intent = path.fileProviderUri.createViewIntent(mimeType)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 .apply {
-                    extraPath = path
+                    if (mimeType != MimeType.PDF) {
+                        extraPath = path
+                    }
                     maybeAddImageViewerActivityExtras(this, path, mimeType)
                 }
                 .let {
@@ -1704,33 +1818,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val menu: Menu,
         val searchItem: MenuItem,
         val viewSortItem: MenuItem,
-        val viewListItem: MenuItem,
-        val viewGridItem: MenuItem,
-        val sortByNameItem: MenuItem,
-        val sortByTypeItem: MenuItem,
-        val sortBySizeItem: MenuItem,
-        val sortByLastModifiedItem: MenuItem,
-        val sortOrderAscendingItem: MenuItem,
-        val sortDirectoriesFirstItem: MenuItem,
-        val viewSortPathSpecificItem: MenuItem,
-        val selectAllItem: MenuItem,
-        val showHiddenFilesItem: MenuItem
+        val moreOptionsItem: MenuItem
     ) {
         companion object {
             fun inflate(menu: Menu, inflater: MenuInflater): MenuBinding {
                 inflater.inflate(R.menu.file_list, menu)
                 return MenuBinding(
-                    menu, menu.findItem(R.id.action_search), menu.findItem(R.id.action_view_sort),
-                    menu.findItem(R.id.action_view_list), menu.findItem(R.id.action_view_grid),
-                    menu.findItem(R.id.action_sort_by_name),
-                    menu.findItem(R.id.action_sort_by_type),
-                    menu.findItem(R.id.action_sort_by_size),
-                    menu.findItem(R.id.action_sort_by_last_modified),
-                    menu.findItem(R.id.action_sort_order_ascending),
-                    menu.findItem(R.id.action_sort_directories_first),
-                    menu.findItem(R.id.action_view_sort_path_specific),
-                    menu.findItem(R.id.action_select_all),
-                    menu.findItem(R.id.action_show_hidden_files)
+                    menu,
+                    menu.findItem(R.id.action_search),
+                    menu.findItem(R.id.action_view_sort),
+                    menu.findItem(R.id.action_more_options)
                 )
             }
         }

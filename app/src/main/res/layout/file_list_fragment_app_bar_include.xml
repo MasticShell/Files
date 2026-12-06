@@ -15,43 +15,58 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="?colorAppBarSurface"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:stateListAnimator="@null"
         android:theme="?actionBarTheme"
-        app:liftOnScroll="true"
-        app:liftOnScrollTargetViewId="@id/recyclerView">
+        app:elevation="0dp"
+        app:liftOnScroll="false">
 
-        <FrameLayout
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.MaterialFiles.FloatingPillBarCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            app:layout_scrollFlags="@integer/file_list_toolbar_scroll_flags">
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginBottom="4dp"
+            app:layout_scrollFlags="scroll|enterAlways|snap">
 
-            <com.masticshell.android.files.ui.CrossfadeSubtitleToolbar
-                android:id="@+id/toolbar"
+            <FrameLayout
                 android:layout_width="match_parent"
-                android:layout_height="?actionBarSize"
-                android:paddingStart="@dimen/file_list_toolbar_padding_start"
-                android:paddingEnd="@dimen/file_list_toolbar_padding_end_with_overflow"
-                app:navigationIcon="@drawable/menu_icon_control_normal_24dp"
-                app:navigationContentDescription="@string/open_navigation_drawer"
-                app:popupTheme="?actionBarPopupTheme"
-                app:subtitleTextAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Subtitle.Small" />
+                android:layout_height="wrap_content">
 
-            <com.masticshell.android.files.ui.OverlayToolbar
-                android:id="@+id/overlayToolbar"
-                android:layout_width="match_parent"
-                android:layout_height="?actionBarSize"
-                android:paddingStart="@dimen/file_list_toolbar_padding_start"
-                android:paddingEnd="@dimen/file_list_toolbar_padding_end_with_overflow"
-                android:background="?colorAppBarSurface"
-                android:visibility="gone"
-                app:navigationIcon="@drawable/close_icon_control_normal_24dp"
-                app:popupTheme="?actionBarPopupTheme" />
-        </FrameLayout>
+                <com.masticshell.android.files.ui.CrossfadeSubtitleToolbar
+                    android:id="@+id/toolbar"
+                    android:layout_width="match_parent"
+                    android:layout_height="?actionBarSize"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    app:navigationIcon="@drawable/menu_icon_control_normal_24dp"
+                    app:navigationContentDescription="@string/open_navigation_drawer"
+                    app:popupTheme="?actionBarPopupTheme"
+                    app:subtitleTextAppearance="@style/TextAppearance.MaterialFiles.Material3.ToolbarSubtitle" />
+
+                <com.masticshell.android.files.ui.OverlayToolbar
+                    android:id="@+id/overlayToolbar"
+                    android:layout_width="match_parent"
+                    android:layout_height="?actionBarSize"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp"
+                    android:background="?colorSurfaceContainerHighest"
+                    android:visibility="gone"
+                    app:navigationIcon="@drawable/close_icon_control_normal_24dp"
+                    app:popupTheme="?actionBarPopupTheme" />
+            </FrameLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <com.masticshell.android.files.filelist.BreadcrumbLayout
             android:id="@+id/breadcrumbLayout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingStart="@dimen/content_start_margin_minus_12dp"
-            android:paddingEnd="@dimen/screen_edge_margin_minus_12dp" />
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="4dp" />
     </com.masticshell.android.files.ui.CoordinatorAppBarLayout>
 </merge>

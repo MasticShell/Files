@@ -38,7 +38,8 @@
             android:layout_width="@dimen/large_icon_size"
             android:layout_height="@dimen/large_icon_size"
             android:duplicateParentState="true"
-            android:scaleType="centerCrop" />
+            android:scaleType="centerCrop"
+            app:shapeAppearance="@style/ShapeAppearance.MaterialFiles.Material3.ThumbnailList" />
 
         <com.masticshell.android.files.ui.DisabledAlphaImageView
             android:id="@+id/appIconBadgeImage"

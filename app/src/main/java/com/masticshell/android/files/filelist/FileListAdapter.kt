@@ -182,14 +182,31 @@ class FileListAdapter(
             itemLayout.apply {
                 val context = context
                 val isMaterial3Theme = context.isMaterial3Theme
-                if (viewType == FileViewType.GRID && isMaterial3Theme) {
-                    foregroundCompat =
-                        context.getDrawableCompat(R.drawable.file_item_grid_foreground_material3)
+                if (isMaterial3Theme) {
+                    foregroundCompat = context.getDrawableCompat(
+                        if (viewType == FileViewType.GRID) {
+                            R.drawable.file_item_grid_foreground_material3
+                        } else {
+                            R.drawable.file_item_list_foreground_material3
+                        }
+                    )
                 }
-                background = if (viewType == FileViewType.GRID && isMaterial3Theme) {
-                    CheckableItemBackground.create(4f, 12f, context)
-                } else {
-                    CheckableItemBackground.create(0f, 0f, context)
+                background = when {
+                    viewType == FileViewType.GRID && isMaterial3Theme ->
+                        CheckableItemBackground.create(
+                            insetDp = 4f,
+                            cornerSizeDp = 16f,
+                            context = context,
+                            tonalDefaultBackground = true
+                        )
+                    viewType == FileViewType.LIST && isMaterial3Theme ->
+                        CheckableItemBackground.create(
+                            insetDp = 2f,
+                            cornerSizeDp = 16f,
+                            context = context,
+                            horizontalInsetDp = 8f
+                        )
+                    else -> CheckableItemBackground.create(0f, 0f, context)
                 }
             }
             thumbnailOutlineView?.apply {

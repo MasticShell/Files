@@ -7,4 +7,17 @@
 
 <resources>
     <color name="system_window_scrim_material3">@color/system_window_scrim_dark_material3</color>
+
+    <color name="md3_surface">@color/md3_dark_surface</color>
+    <color name="md3_surface_container_lowest">@color/md3_dark_surface_container_lowest</color>
+    <color name="md3_surface_container_low">@color/md3_dark_surface_container_low</color>
+    <color name="md3_surface_container">@color/md3_dark_surface_container</color>
+    <color name="md3_surface_container_high">@color/md3_dark_surface_container_high</color>
+    <color name="md3_surface_container_highest">@color/md3_dark_surface_container_highest</color>
+    <color name="md3_outline_variant">@color/md3_dark_outline_variant</color>
+
+    <color name="md2_primary_container_fallback">#0842A0</color>
+    <color name="md2_on_primary_container_fallback">#D3E3FD</color>
+    <color name="md2_secondary_container_fallback">#004A77</color>
+    <color name="md2_on_secondary_container_fallback">#C2E7FF</color>
 </resources>

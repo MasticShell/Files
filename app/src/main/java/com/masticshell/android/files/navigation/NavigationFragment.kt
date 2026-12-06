@@ -10,11 +10,19 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.LifecycleOwner
 import androidx.recyclerview.widget.LinearLayoutManager
 import java8.nio.file.Path
+import com.masticshell.android.files.about.AboutActivity
 import com.masticshell.android.files.databinding.NavigationFragmentBinding
+import com.masticshell.android.files.ftpserver.FtpServerActivity
+import com.masticshell.android.files.settings.SettingsActivity
+import com.masticshell.android.files.util.createIntent
+import com.masticshell.android.files.util.dpToDimensionPixelSize
 import com.masticshell.android.files.util.startActivitySafe
 
 class NavigationFragment : Fragment(), NavigationItem.Listener {
@@ -36,10 +44,30 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
 
-        binding.recyclerView.setHasFixedSize(true)
-        // TODO: Needed?
-        //binding.recyclerView.setItemAnimator(new NoChangeAnimationItemAnimator())
         val context = requireContext()
+        val baseHeaderTop = context.dpToDimensionPixelSize(14)
+        val baseFooterBottom = context.dpToDimensionPixelSize(12)
+        ViewCompat.setOnApplyWindowInsetsListener(binding.drawerRoot) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            binding.brandHeader.updatePadding(top = baseHeaderTop + sysBars.top)
+            binding.footerLayout.updatePadding(bottom = baseFooterBottom + sysBars.bottom)
+            insets
+        }
+
+        binding.ftpServerButton.setOnClickListener {
+            launchIntent(FtpServerActivity::class.createIntent())
+            closeNavigationDrawer()
+        }
+        binding.settingsButton.setOnClickListener {
+            launchIntent(SettingsActivity::class.createIntent())
+            closeNavigationDrawer()
+        }
+        binding.aboutButton.setOnClickListener {
+            launchIntent(AboutActivity::class.createIntent())
+            closeNavigationDrawer()
+        }
+
+        binding.recyclerView.setHasFixedSize(true)
         binding.recyclerView.layoutManager = LinearLayoutManager(context)
         adapter = NavigationListAdapter(this, context)
         binding.recyclerView.adapter = adapter

@@ -28,6 +28,18 @@
         <item name="colorOnSecondary">?colorOnPrimary</item>
         <item name="colorSecondaryVariant">?colorSecondary</item>
         <item name="colorSurface">@color/color_surface</item>
+        <!-- MD3 attribute fallbacks so switching back to MD2 stays crash-free -->
+        <item name="colorPrimaryContainer">@color/md2_primary_container_fallback</item>
+        <item name="colorOnPrimaryContainer">@color/md2_on_primary_container_fallback</item>
+        <item name="colorSecondaryContainer">@color/md2_secondary_container_fallback</item>
+        <item name="colorOnSecondaryContainer">@color/md2_on_secondary_container_fallback</item>
+        <item name="colorSurfaceContainerLowest">@color/md3_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/md3_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/md3_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/md3_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/md3_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/md3_outline_variant</item>
+        <item name="colorOnSurfaceVariant">?android:textColorSecondary</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.MaterialFiles.MediumComponent</item>
         <item name="buttonBarButtonStyle">@style/Widget.MaterialComponents.Button.TextButton.Dialog</item>
         <item name="materialCardViewStyle">@style/Widget.MaterialFiles.CardView</item>
@@ -79,6 +91,17 @@
         <item name="colorOnSecondary">?colorOnPrimary</item>
         <item name="colorSecondaryVariant">?colorSecondary</item>
         <item name="colorSurface">@color/color_surface_dark</item>
+        <item name="colorPrimaryContainer">#0842A0</item>
+        <item name="colorOnPrimaryContainer">#D3E3FD</item>
+        <item name="colorSecondaryContainer">#004A77</item>
+        <item name="colorOnSecondaryContainer">#C2E7FF</item>
+        <item name="colorSurfaceContainerLowest">@color/md3_dark_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/md3_dark_surface_container_low</item>
+        <item name="colorSurfaceContainer">@color/md3_dark_surface_container</item>
+        <item name="colorSurfaceContainerHigh">@color/md3_dark_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/md3_dark_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/md3_dark_outline_variant</item>
+        <item name="colorOnSurfaceVariant">?android:textColorSecondary</item>
         <item name="shapeAppearanceMediumComponent">@style/ShapeAppearance.MaterialFiles.MediumComponent</item>
         <item name="buttonBarButtonStyle">@style/Widget.MaterialComponents.Button.TextButton.Dialog</item>
         <item name="materialCardViewStyle">@style/Widget.MaterialFiles.CardView</item>

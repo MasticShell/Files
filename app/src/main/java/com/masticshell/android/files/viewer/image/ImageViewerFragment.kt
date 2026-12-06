@@ -28,6 +28,7 @@ import com.masticshell.android.files.databinding.ImageViewerFragmentBinding
 import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.provider.common.delete
 import com.masticshell.android.files.ui.DepthPageTransformer
+import com.masticshell.android.files.ui.Md3ActionSheetDialog
 import com.masticshell.android.files.util.ParcelableArgs
 import com.masticshell.android.files.util.ParcelableListParceler
 import com.masticshell.android.files.util.ParcelableState
@@ -145,16 +146,40 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
-            R.id.action_delete -> {
-                confirmDelete()
-                true
-            }
-            R.id.action_share -> {
-                share()
+            R.id.action_more_options -> {
+                showMoreOptionsDialog()
                 true
             }
             else -> super.onOptionsItemSelected(item)
         }
+
+    private fun showMoreOptionsDialog() {
+        val path = currentPath
+        val sub = if (paths.size > 1) {
+            getString(R.string.image_viewer_subtitle_format, binding.viewPager.currentItem + 1, paths.size)
+        } else {
+            null
+        }
+        Md3ActionSheetDialog.builder(requireContext())
+            .title(path.fileName.toString())
+            .subtitle(sub)
+            .group {
+                action(
+                    titleRes = R.string.share,
+                    iconRes = R.drawable.ic_pdf_share_24dp,
+                    onClick = { share() }
+                )
+            }
+            .group {
+                action(
+                    titleRes = R.string.delete,
+                    iconRes = R.drawable.delete_icon_control_normal_24dp,
+                    destructive = true,
+                    onClick = { confirmDelete() }
+                )
+            }
+            .show()
+    }
 
     private fun confirmDelete() {
         ConfirmDeleteDialogFragment.show(currentPath, this)

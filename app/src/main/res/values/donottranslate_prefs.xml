@@ -82,6 +82,16 @@
     <string name="pref_key_show_pdf_thumbnail_pre_28">key_show_pdf_thumbnail_pre_28</string>
     <bool name="pref_default_value_show_pdf_thumbnail_pre_28">false</bool>
     <bool name="pref_visible_show_pdf_thumbnail_pre_28">true</bool>
+    <string name="pref_key_show_pdf_thumbnail">key_show_pdf_thumbnail</string>
+    <bool name="pref_default_value_show_pdf_thumbnail">true</bool>
+    <bool name="pref_visible_show_pdf_thumbnail">false</bool>
     <string name="pref_key_read_remote_files_for_thumbnail">key_read_remote_files_for_thumbnail</string>
     <bool name="pref_default_value_read_remote_files_for_thumbnail">true</bool>
+    <string name="pref_key_use_built_in_pdf_viewer">key_use_built_in_pdf_viewer</string>
+    <bool name="pref_default_value_use_built_in_pdf_viewer">true</bool>
+    <string name="pref_key_pdf_viewer_secure_screen">key_pdf_viewer_secure_screen</string>
+    <bool name="pref_default_value_pdf_viewer_secure_screen">false</bool>
+    <string name="pref_key_pdf_viewer_haptic_feedback">key_pdf_viewer_haptic_feedback</string>
+    <bool name="pref_default_value_pdf_viewer_haptic_feedback">true</bool>
+    <string name="pref_key_pdf_viewer_clear_history">key_pdf_viewer_clear_history</string>
 </resources>

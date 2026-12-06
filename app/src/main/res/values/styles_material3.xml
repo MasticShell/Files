@@ -13,7 +13,33 @@
         <item name="android:popupMenuStyle">@style/Widget.MaterialFiles.Material3.Preference.SimpleMenuPreference.PopupMenu</item>
     </style>
     <style name="Widget.MaterialFiles.Material3.Preference.SimpleMenuPreference.PopupMenu" parent="Widget.Preference.SimpleMenuPreference.PopupMenu">
-        <item name="android:popupBackground">@drawable/m3_popupmenu_background_overlay</item>
+        <item name="android:popupBackground">@drawable/m3_simple_menu_background</item>
+    </style>
+
+    <style name="Widget.MaterialFiles.Material3.PopupMenu" parent="Widget.Material3.PopupMenu">
+        <item name="android:popupBackground">@drawable/m3_popup_menu_background</item>
+        <item name="android:popupElevation">6dp</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:dropDownVerticalOffset">4dp</item>
+    </style>
+
+    <style name="Widget.MaterialFiles.Material3.PopupMenu.Overflow" parent="Widget.Material3.PopupMenu.Overflow">
+        <item name="android:popupBackground">@drawable/m3_popup_menu_background</item>
+        <item name="android:popupElevation">6dp</item>
+        <item name="overlapAnchor">false</item>
+        <item name="android:dropDownVerticalOffset">4dp</item>
+    </style>
+
+    <style name="Widget.MaterialFiles.Material3.ListPopupWindow" parent="Widget.Material3.PopupMenu.ListPopupWindow">
+        <item name="android:popupBackground">@drawable/m3_popup_menu_background</item>
+        <item name="android:popupElevation">6dp</item>
+    </style>
+
+    <style name="ThemeOverlay.MaterialFiles.Material3.ActionBarPopup" parent="ThemeOverlay.MaterialFiles.ActionBarPopup">
+        <item name="popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="android:popupMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu</item>
+        <item name="actionOverflowMenuStyle">@style/Widget.MaterialFiles.Material3.PopupMenu.Overflow</item>
+        <item name="listPopupWindowStyle">@style/Widget.MaterialFiles.Material3.ListPopupWindow</item>
     </style>
 
     <style name="Preference.MaterialFiles.Material3.SwitchPreferenceCompat" parent="Preference.SwitchPreferenceCompat.Material">
@@ -21,34 +47,68 @@
     </style>
 
     <style name="ShapeAppearance.MaterialFiles.Material3.SmallComponent" parent="ShapeAppearance.Material3.SmallComponent">
-        <item name="cornerSize">8dp</item>
-    </style>
-
-    <style name="ShapeAppearance.MaterialFiles.Material3.MediumComponent" parent="ShapeAppearance.Material3.MediumComponent">
         <item name="cornerSize">12dp</item>
     </style>
 
-    <style name="ShapeAppearance.MaterialFiles.Material3.LargeComponent" parent="ShapeAppearance.Material3.LargeComponent">
+    <style name="ShapeAppearance.MaterialFiles.Material3.MediumComponent" parent="ShapeAppearance.Material3.MediumComponent">
         <item name="cornerSize">16dp</item>
     </style>
 
+    <style name="ShapeAppearance.MaterialFiles.Material3.LargeComponent" parent="ShapeAppearance.Material3.LargeComponent">
+        <item name="cornerSize">24dp</item>
+    </style>
+
+    <style name="ShapeAppearance.MaterialFiles.Material3.ThumbnailList" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">10dp</item>
+    </style>
+
+    <style name="ShapeAppearance.MaterialFiles.Material3.NavigationItem" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">24dp</item>
+    </style>
+
     <style name="TextAppearance.MaterialFiles.Material3.ListItem" parent="TextAppearance.Material3.TitleMedium">
-        <item name="fontFamily">@string/m3_ref_typeface_plain_regular</item>
-        <item name="android:fontFamily">@string/m3_ref_typeface_plain_regular</item>
+        <item name="fontFamily">sans-serif-medium</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">15sp</item>
     </style>
 
     <style name="TextAppearance.MaterialFiles.Material3.ListItemSmall" parent="TextAppearance.Material3.TitleSmall">
-        <item name="fontFamily">@string/m3_ref_typeface_plain_regular</item>
-        <item name="android:fontFamily">@string/m3_ref_typeface_plain_regular</item>
+        <item name="fontFamily">sans-serif-medium</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="TextAppearance.MaterialFiles.Material3.ToolbarTitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="fontFamily">sans-serif-medium</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:letterSpacing">-0.01</item>
+    </style>
+
+    <style name="TextAppearance.MaterialFiles.Material3.ToolbarSubtitle" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">?colorOnSurfaceVariant</item>
     </style>
 
     <style name="Widget.MaterialFiles.Material3.NavigationView" parent="Widget.Material3.NavigationView">
-        <item name="itemHorizontalPadding">@dimen/navigation_item_horizontal_padding_material3</item>
-        <item name="itemSubtitleTextAppearance">?textAppearanceBodyMedium</item>
+        <item name="itemShapeAppearance">@style/ShapeAppearance.MaterialFiles.Material3.NavigationItem</item>
+        <item name="itemShapeFillColor">@color/navigation_item_fill_color_material3</item>
+        <item name="itemIconTint">@color/navigation_item_icon_color_material3</item>
+        <item name="itemTextColor">@color/navigation_item_text_color_material3</item>
+        <item name="itemShapeInsetStart">12dp</item>
+        <item name="itemShapeInsetEnd">12dp</item>
+        <item name="itemShapeInsetTop">2dp</item>
+        <item name="itemShapeInsetBottom">2dp</item>
+        <item name="itemHorizontalPadding">24dp</item>
+        <item name="itemSubtitleTextAppearance">?textAppearanceBodySmall</item>
         <item name="itemSubtitleTextColor">@color/navigation_item_subtitle_text_color_material3</item>
-        <item name="itemSubtitleTextSize">10sp</item>
-        <item name="itemIconPadding">@dimen/navigation_item_icon_padding_material3</item>
-        <item name="dividerVerticalPadding">@dimen/design_navigation_separator_vertical_padding</item>
+        <item name="itemSubtitleTextSize">11.5sp</item>
+        <item name="itemIconPadding">14dp</item>
+        <item name="dividerVerticalPadding">8dp</item>
+        <item name="dividerInsetStart">20dp</item>
+        <item name="dividerInsetEnd">20dp</item>
     </style>
 
     <style name="Widget.MaterialFiles.Material3.TabLayout" parent="Widget.Material3.TabLayout">
@@ -56,6 +116,17 @@
     </style>
 
     <style name="Widget.MaterialFiles.Material3.Toolbar" parent="Widget.Material3.Toolbar">
-        <item name="contentInsetStartWithNavigation">@dimen/abc_action_bar_content_inset_with_nav</item>
+        <item name="contentInsetStartWithNavigation">56dp</item>
+        <item name="titleTextAppearance">@style/TextAppearance.MaterialFiles.Material3.ToolbarTitle</item>
+        <item name="subtitleTextAppearance">@style/TextAppearance.MaterialFiles.Material3.ToolbarSubtitle</item>
+    </style>
+
+    <style name="Widget.MaterialFiles.FloatingPillBarCard" parent="Widget.MaterialComponents.CardView">
+        <item name="cardCornerRadius">28dp</item>
+        <item name="cardElevation">2dp</item>
+        <item name="cardBackgroundColor">?colorSurfaceContainerHigh</item>
+        <item name="strokeWidth">0dp</item>
+        <item name="cardPreventCornerOverlap">false</item>
+        <item name="cardUseCompatPadding">false</item>
     </style>
 </resources>

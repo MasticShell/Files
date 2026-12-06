@@ -113,4 +113,39 @@
             android:title="@string/settings_read_remote_files_for_thumbnail_title"
             android:defaultValue="@bool/pref_default_value_read_remote_files_for_thumbnail" />
     </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/settings_pdf_viewer_title">
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_use_built_in_pdf_viewer"
+            android:title="@string/settings_use_built_in_pdf_viewer_title"
+            android:summary="@string/settings_use_built_in_pdf_viewer_summary"
+            android:defaultValue="@bool/pref_default_value_use_built_in_pdf_viewer" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_show_pdf_thumbnail"
+            android:title="@string/settings_show_pdf_thumbnail_pre_28_title"
+            android:summary="@string/settings_show_pdf_thumbnail_summary"
+            android:defaultValue="@bool/pref_default_value_show_pdf_thumbnail"
+            app:isPreferenceVisible="@bool/pref_visible_show_pdf_thumbnail" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_pdf_viewer_secure_screen"
+            android:title="@string/settings_pdf_viewer_secure_screen_title"
+            android:summary="@string/settings_pdf_viewer_secure_screen_summary"
+            android:defaultValue="@bool/pref_default_value_pdf_viewer_secure_screen"
+            android:dependency="@string/pref_key_use_built_in_pdf_viewer" />
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_pdf_viewer_haptic_feedback"
+            android:title="@string/settings_pdf_viewer_haptic_feedback_title"
+            android:summary="@string/settings_pdf_viewer_haptic_feedback_summary"
+            android:defaultValue="@bool/pref_default_value_pdf_viewer_haptic_feedback"
+            android:dependency="@string/pref_key_use_built_in_pdf_viewer" />
+
+        <Preference
+            android:key="@string/pref_key_pdf_viewer_clear_history"
+            android:title="@string/settings_pdf_viewer_clear_history_title"
+            android:summary="@string/settings_pdf_viewer_clear_history_summary" />
+    </PreferenceCategory>
 </PreferenceScreen>

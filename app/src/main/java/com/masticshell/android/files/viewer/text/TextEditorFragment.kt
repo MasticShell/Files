@@ -25,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.parcelize.Parcelize
 import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.TextEditorFragmentBinding
+import com.masticshell.android.files.ui.Md3ActionSheetDialog
 import com.masticshell.android.files.ui.ThemedFastScroller
 import com.masticshell.android.files.util.ActionState
 import com.masticshell.android.files.util.DataState
@@ -153,16 +154,52 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
                 save()
                 true
             }
-            R.id.action_reload -> {
-                onReload()
-                true
-            }
-            Menu.FIRST -> {
-                viewModel.encoding.value = Charset.forName(item.titleCondensed!!.toString())
+            R.id.action_more_options -> {
+                showMoreOptionsDialog()
                 true
             }
             else -> super.onOptionsItemSelected(item)
         }
+
+    private fun showMoreOptionsDialog() {
+        val currentCharset = viewModel.encoding.value
+        Md3ActionSheetDialog.builder(requireContext())
+            .title(argsFile.fileName?.toString() ?: getString(R.string.menu_more_options))
+            .group {
+                action(
+                    titleRes = R.string.reload,
+                    iconRes = R.drawable.reset_icon_white_24dp,
+                    onClick = { onReload() }
+                )
+                action(
+                    titleRes = R.string.text_editor_encoding,
+                    subtitle = currentCharset.displayName(),
+                    iconRes = R.drawable.text_file_icon_white_24dp,
+                    showChevron = true,
+                    onClick = { showEncodingDialog() }
+                )
+            }
+            .show()
+    }
+
+    private fun showEncodingDialog() {
+        val currentName = viewModel.encoding.value.name()
+        val charsets = Charset.availableCharsets().entries.toList()
+        Md3ActionSheetDialog.builder(requireContext())
+            .title(R.string.text_editor_encoding)
+            .subtitle(viewModel.encoding.value.displayName())
+            .group(scrollToChecked = true) {
+                for ((charsetName, charset) in charsets) {
+                    radio(
+                        title = charset.displayName(),
+                        checked = charsetName == currentName,
+                        dismissOnSelect = true,
+                        onSelect = { viewModel.encoding.value = Charset.forName(charsetName) }
+                    )
+                }
+            }
+            .show()
+    }
 
     fun onSupportNavigateUp(): Boolean {
         if (onBackPressedCallback.isEnabled) {
@@ -181,13 +218,7 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
     }
 
     private fun updateEncodingMenuItems() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
-        val charsetName = viewModel.encoding.value.name()
-        val charsetItem = menuBinding.encodingSubMenu.children
-            .find { it.titleCondensed == charsetName }!!
-        charsetItem.isChecked = true
+        // Encoding selection is rendered dynamically inside Md3ActionSheetDialog.
     }
 
     private fun onTextStateChanged(state: DataState<String>) {
@@ -287,20 +318,12 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
 
     private class MenuBinding private constructor(
         val menu: Menu,
-        val saveItem: MenuItem,
-        val encodingSubMenu: SubMenu
+        val saveItem: MenuItem
     ) {
         companion object {
             fun inflate(menu: Menu, inflater: MenuInflater): MenuBinding {
                 inflater.inflate(R.menu.text_editor, menu)
-                val encodingSubMenu = menu.findItem(R.id.action_encoding).subMenu!!
-                for ((charsetName, charset) in Charset.availableCharsets()) {
-                    // HACK: Use titleCondensed to store charset name.
-                    encodingSubMenu.add(Menu.NONE, Menu.FIRST, Menu.NONE, charset.displayName())
-                        .titleCondensed = charsetName
-                }
-                encodingSubMenu.setGroupCheckable(Menu.NONE, true, true)
-                return MenuBinding(menu, menu.findItem(R.id.action_save), encodingSubMenu)
+                return MenuBinding(menu, menu.findItem(R.id.action_save))
             }
         }
     }

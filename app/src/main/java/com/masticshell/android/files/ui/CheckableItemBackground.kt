@@ -11,39 +11,66 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import androidx.annotation.Dimension
 import androidx.appcompat.graphics.drawable.AnimatedStateListDrawableCompat
 import com.masticshell.android.files.util.asColor
 import com.masticshell.android.files.util.dpToDimension
 import com.masticshell.android.files.util.dpToDimensionPixelOffset
 import com.masticshell.android.files.util.getColorByAttr
+import com.masticshell.android.files.util.isMaterial3Theme
 import com.masticshell.android.files.util.shortAnimTime
 import com.masticshell.android.files.util.withModulatedAlpha
 
 object CheckableItemBackground {
-    // We need an <animated-selector> (AnimatedStateListDrawable) with an item drawable referencing
-    // a ColorStateList that adds an alpha to our primary color, which is a theme attribute. We
-    // currently don't have any compat handling for ColorStateList inside drawable on pre-23,
-    // although AppCompatResources do have compat handling for inflating ColorStateList directly.
-    // Note that the <selector>s used in Material Components are color resources, so they are
-    // inflated as ColorStateList instead of StateListDrawable and don't have this problem.
     @SuppressLint("RestrictedApi")
     fun create(
         @Dimension(unit = Dimension.DP) insetDp: Float,
         @Dimension(unit = Dimension.DP) cornerSizeDp: Float,
-        context: Context
+        context: Context,
+        @Dimension(unit = Dimension.DP) horizontalInsetDp: Float = insetDp,
+        tonalDefaultBackground: Boolean = false
     ): Drawable =
         AnimatedStateListDrawableCompat().apply {
             val shortAnimTime = context.shortAnimTime
             setEnterFadeDuration(shortAnimTime)
             setExitFadeDuration(shortAnimTime)
-            val checkedDrawable = GradientDrawable().apply {
-                cornerRadius = context.dpToDimension(cornerSizeDp)
-                val primaryColor = context.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
-                setColor(primaryColor.asColor().withModulatedAlpha(0.12f).value)
-                setStroke(2 * context.dpToDimensionPixelOffset(insetDp), Color.TRANSPARENT)
+            val radius = context.dpToDimension(cornerSizeDp)
+            val insetH = context.dpToDimensionPixelOffset(horizontalInsetDp)
+            val insetV = context.dpToDimensionPixelOffset(insetDp)
+            val checkedColor = if (context.isMaterial3Theme) {
+                context.getColorByAttr(com.google.android.material.R.attr.colorPrimaryContainer)
+            } else {
+                context.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
+                    .asColor().withModulatedAlpha(0.12f).value
+            }
+            val checkedShape = GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(checkedColor)
+            }
+            val checkedDrawable: Drawable = if (insetH > 0 || insetV > 0) {
+                InsetDrawable(checkedShape, insetH, insetV, insetH, insetV)
+            } else {
+                checkedShape
             }
             addState(intArrayOf(android.R.attr.state_checked), checkedDrawable)
-            addState(intArrayOf(), ColorDrawable(Color.TRANSPARENT))
+            val defaultDrawable: Drawable = if (tonalDefaultBackground && context.isMaterial3Theme) {
+                val baseShape = GradientDrawable().apply {
+                    cornerRadius = radius
+                    setColor(
+                        context.getColorByAttr(
+                            com.google.android.material.R.attr.colorSurfaceContainerLow
+                        )
+                    )
+                }
+                if (insetH > 0 || insetV > 0) {
+                    InsetDrawable(baseShape, insetH, insetV, insetH, insetV)
+                } else {
+                    baseShape
+                }
+            } else {
+                ColorDrawable(Color.TRANSPARENT)
+            }
+            addState(intArrayOf(), defaultDrawable)
         }
 }

@@ -35,10 +35,25 @@ class OpenFileActivity : AppActivity() {
     private fun openFile(path: Path, mimeType: MimeType) {
         if (path.isArchivePath) {
             FileJobService.open(path, mimeType, false, this)
+        } else if (mimeType == MimeType.PDF &&
+            com.masticshell.android.files.settings.Settings.USE_BUILT_IN_PDF_VIEWER.value
+                == true
+        ) {
+            val intent = com.masticshell.android.files.viewer.pdf.PdfViewerContract
+                .createLaunchIntent(
+                    context = this,
+                    uri = path.fileProviderUri,
+                    displayName = path.fileName?.toString()
+                )
+            startActivitySafe(intent)
         } else {
             val intent = path.fileProviderUri.createViewIntent(mimeType)
                 .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                .apply { extraPath = path }
+                .apply {
+                    if (mimeType != MimeType.PDF) {
+                        extraPath = path
+                    }
+                }
             startActivitySafe(intent)
         }
     }

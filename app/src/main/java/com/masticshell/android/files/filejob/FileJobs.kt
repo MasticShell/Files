@@ -1480,19 +1480,34 @@ class OpenFileJob(
             file, R.string.file_open_from_background_title_format,
             R.string.file_open_from_background_text
         ) { file ->
-            file.fileProviderUri.createViewIntent(mimeType)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                .apply { extraPath = file }
-                .let {
-                    if (withChooser) {
-                        it.withChooser(
-                            OpenFileAsDialogActivity::class.createIntent()
-                                .putArgs(OpenFileAsDialogFragment.Args(file))
-                        )
-                    } else {
-                        it
+            if (mimeType == MimeType.PDF && !withChooser &&
+                com.masticshell.android.files.settings.Settings.USE_BUILT_IN_PDF_VIEWER.value
+                    == true
+            ) {
+                com.masticshell.android.files.viewer.pdf.PdfViewerContract.createLaunchIntent(
+                    context = service,
+                    uri = file.fileProviderUri,
+                    displayName = file.fileName?.toString()
+                )
+            } else {
+                file.fileProviderUri.createViewIntent(mimeType)
+                    .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    .apply {
+                        if (mimeType != MimeType.PDF) {
+                            extraPath = file
+                        }
                     }
-                }
+                    .let {
+                        if (withChooser) {
+                            it.withChooser(
+                                OpenFileAsDialogActivity::class.createIntent()
+                                    .putArgs(OpenFileAsDialogFragment.Args(file))
+                            )
+                        } else {
+                            it
+                        }
+                    }
+            }
         }
     }
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:id="@+id/action_open_with"
+        android:icon="@drawable/ic_pdf_open_in_new_24dp"
+        android:title="@string/pdf_viewer_action_open_with" />
+    <item
+        android:id="@+id/action_save_as"
+        android:icon="@drawable/save_icon_control_normal_24dp"
+        android:title="@string/pdf_viewer_action_save_as" />
+    <item
+        android:id="@+id/action_print"
+        android:icon="@drawable/ic_pdf_print_24dp"
+        android:title="@string/pdf_viewer_action_print" />
+    <item
+        android:id="@+id/action_properties"
+        android:icon="@drawable/information_icon_white_24dp"
+        android:title="@string/pdf_viewer_action_properties" />
+</menu>

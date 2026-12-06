@@ -1,0 +1,89 @@
+/*
+ * Copyright (c) 2026 MasticShell
+ * All Rights Reserved.
+ */
+
+package com.masticshell.android.files.viewer.pdf
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.preference.PreferenceManager
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * Lightweight contract shared with the main process.
+ * Intentionally avoids referencing PdfViewerActivity::class or android.graphics.pdf
+ * so opening Files without opening a PDF never loads any PDF viewer class.
+ */
+object PdfViewerContract {
+    const val ACTIVITY_CLASS_NAME = "com.masticshell.android.files.viewer.pdf.PdfViewerActivity"
+    const val EXTRA_DISPLAY_NAME = "com.masticshell.android.files.pdf.extra.DISPLAY_NAME"
+    const val EXTRA_DISPLAY_PATH = "com.masticshell.android.files.pdf.extra.DISPLAY_PATH"
+    const val EXTRA_FILE_SIZE = "com.masticshell.android.files.pdf.extra.FILE_SIZE"
+
+    private const val STATE_FILE_NAME = "pdf_viewer_state.json"
+    private const val CONFIG_FILE_NAME = "pdf_viewer_config.json"
+
+    fun stateFile(context: Context): File = File(context.noBackupFilesDir, STATE_FILE_NAME)
+
+    fun configFile(context: Context): File = File(context.noBackupFilesDir, CONFIG_FILE_NAME)
+
+    fun createLaunchIntent(
+        context: Context,
+        uri: Uri,
+        displayName: String? = null,
+        displayPath: String? = null,
+        fileSize: Long = -1L
+    ): Intent {
+        syncConfigSnapshot(context)
+        return Intent(Intent.ACTION_VIEW)
+            .setComponent(ComponentName(context.packageName, ACTIVITY_CLASS_NAME))
+            .setDataAndType(uri, "application/pdf")
+            .addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+            )
+            .apply {
+                if (!displayName.isNullOrBlank()) putExtra(EXTRA_DISPLAY_NAME, displayName)
+                if (!displayPath.isNullOrBlank()) putExtra(EXTRA_DISPLAY_PATH, displayPath)
+                if (fileSize >= 0L) putExtra(EXTRA_FILE_SIZE, fileSize)
+            }
+    }
+
+    /**
+     * Writes a fresh JSON snapshot of theme & PDF viewer prefs so the isolated :pdf_viewer process
+     * always reads up-to-date settings directly from disk even if cached in RAM.
+     */
+    fun syncConfigSnapshot(context: Context) {
+        try {
+            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
+            val json = JSONObject().apply {
+                put("material_design_3", prefs.getBoolean("key_material_design_3", true))
+                put("dynamic_color", prefs.getBoolean("key_dynamic_color", true))
+                put("theme_color", prefs.getString("key_theme_color", "0") ?: "0")
+                put("night_mode", prefs.getString("key_night_mode", "0") ?: "0")
+                put("black_night_mode", prefs.getBoolean("key_black_night_mode", false))
+                put("secure_screen", prefs.getBoolean("key_pdf_viewer_secure_screen", false))
+                put("haptic_feedback", prefs.getBoolean("key_pdf_viewer_haptic_feedback", true))
+            }
+            val file = configFile(context)
+            val tmp = File(file.parentFile, "$CONFIG_FILE_NAME.tmp")
+            tmp.writeText(json.toString(), Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(json.toString(), Charsets.UTF_8)
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+            // Best-effort snapshot; :pdf_viewer falls back to SharedPreferences.
+        }
+    }
+
+    fun clearReadingHistory(context: Context): Boolean {
+        val file = stateFile(context)
+        return !file.exists() || file.delete()
+    }
+}

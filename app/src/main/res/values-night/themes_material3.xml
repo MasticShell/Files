@@ -18,6 +18,7 @@
         <item name="colorSurfaceContainer">@color/amoled_surface_container</item>
         <item name="colorSurfaceContainerHigh">@color/amoled_surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/amoled_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/amoled_outline_variant</item>
         <item name="colorAppBarSurface">@android:color/black</item>
     </style>
 
@@ -32,6 +33,7 @@
         <item name="colorSurfaceContainer">@color/amoled_surface_container</item>
         <item name="colorSurfaceContainerHigh">@color/amoled_surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/amoled_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/amoled_outline_variant</item>
         <item name="colorAppBarSurface">@android:color/black</item>
     </style>
 
@@ -58,6 +60,7 @@
         <item name="colorSurfaceContainer">@color/amoled_surface_container</item>
         <item name="colorSurfaceContainerHigh">@color/amoled_surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/amoled_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/amoled_outline_variant</item>
         <item name="colorAppBarSurface">@android:color/black</item>
     </style>
 
@@ -72,6 +75,7 @@
         <item name="colorSurfaceContainer">@color/amoled_surface_container</item>
         <item name="colorSurfaceContainerHigh">@color/amoled_surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/amoled_surface_container_highest</item>
+        <item name="colorOutlineVariant">@color/amoled_outline_variant</item>
         <item name="colorAppBarSurface">@android:color/black</item>
     </style>
 

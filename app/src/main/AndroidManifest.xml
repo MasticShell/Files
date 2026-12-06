@@ -351,6 +351,21 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name="com.masticshell.android.files.viewer.pdf.PdfViewerActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:documentLaunchMode="intoExisting"
+            android:exported="true"
+            android:label="@string/pdf_viewer_title"
+            android:process=":pdf_viewer"
+            android:theme="@style/Theme.MaterialFiles.Material3">
+            <intent-filter tools:ignore="AppLinkUrlError">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="com.masticshell.android.files.filejob.FileJobService"
             android:foregroundServiceType="specialUse">

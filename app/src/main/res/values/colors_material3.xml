@@ -8,11 +8,51 @@
 <resources>
     <!-- This is actually unused on v29+, so it's okay to hard code. -->
     <color name="system_window_scrim_light_material3">#99FFFFFF</color>
-    <color name="system_window_scrim_dark_material3">#661F1F1F</color>
+    <color name="system_window_scrim_dark_material3">#66111318</color>
     <color name="system_window_scrim_material3">@color/system_window_scrim_light_material3</color>
 
-    <color name="amoled_surface_container_low">#0A0A0A</color>
-    <color name="amoled_surface_container">#121212</color>
-    <color name="amoled_surface_container_high">#1A1A1A</color>
-    <color name="amoled_surface_container_highest">#222222</color>
+    <!-- Cool slate-blue Material Design 3 surface tokens (light) -->
+    <color name="md3_light_surface">#FFFFFF</color>
+    <color name="md3_light_surface_container_lowest">#FFFFFF</color>
+    <color name="md3_light_surface_container_low">#F8FAFD</color>
+    <color name="md3_light_surface_container">#EEF3FC</color>
+    <color name="md3_light_surface_container_high">#E3EBF6</color>
+    <color name="md3_light_surface_container_highest">#D8E2F0</color>
+    <color name="md3_light_outline_variant">#C4C7C5</color>
+
+    <!-- Cool slate-blue Material Design 3 surface tokens (dark) -->
+    <color name="md3_dark_surface">#111318</color>
+    <color name="md3_dark_surface_container_lowest">#0C0E12</color>
+    <color name="md3_dark_surface_container_low">#191C22</color>
+    <color name="md3_dark_surface_container">#1E222A</color>
+    <color name="md3_dark_surface_container_high">#282D37</color>
+    <color name="md3_dark_surface_container_highest">#333945</color>
+    <color name="md3_dark_outline_variant">#3F4552</color>
+
+    <!-- Cool slate-blue pure black AMOLED tokens -->
+    <color name="amoled_surface_container_low">#08090C</color>
+    <color name="amoled_surface_container">#0D1015</color>
+    <color name="amoled_surface_container_high">#171B23</color>
+    <color name="amoled_surface_container_highest">#222731</color>
+    <color name="amoled_outline_variant">#2C313B</color>
+
+    <!-- PDF viewer translucent surface for immersive controls & highlights -->
+    <color name="pdf_search_match_highlight">#66FFD54F</color>
+    <color name="pdf_search_match_active">#AAFF8F00</color>
+    <color name="pdf_page_shadow">#22000000</color>
+
+    <!-- Active surface defaults (overridden in values-night/colors_material3.xml) -->
+    <color name="md3_surface">@color/md3_light_surface</color>
+    <color name="md3_surface_container_lowest">@color/md3_light_surface_container_lowest</color>
+    <color name="md3_surface_container_low">@color/md3_light_surface_container_low</color>
+    <color name="md3_surface_container">@color/md3_light_surface_container</color>
+    <color name="md3_surface_container_high">@color/md3_light_surface_container_high</color>
+    <color name="md3_surface_container_highest">@color/md3_light_surface_container_highest</color>
+    <color name="md3_outline_variant">@color/md3_light_outline_variant</color>
+
+    <!-- MD2 fallback containers -->
+    <color name="md2_primary_container_fallback">#D3E3FD</color>
+    <color name="md2_on_primary_container_fallback">#041E49</color>
+    <color name="md2_secondary_container_fallback">#C2E7FF</color>
+    <color name="md2_on_secondary_container_fallback">#001D35</color>
 </resources>

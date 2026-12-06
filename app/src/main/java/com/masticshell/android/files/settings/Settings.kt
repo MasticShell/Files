@@ -181,9 +181,32 @@ object Settings {
         R.bool.pref_default_value_show_pdf_thumbnail_pre_28
     )
 
+    val SHOW_PDF_THUMBNAIL: SettingLiveData<Boolean> = BooleanSettingLiveData(
+        R.string.pref_key_show_pdf_thumbnail,
+        R.bool.pref_default_value_show_pdf_thumbnail
+    )
+
     val READ_REMOTE_FILES_FOR_THUMBNAIL: SettingLiveData<Boolean> =
         BooleanSettingLiveData(
             R.string.pref_key_read_remote_files_for_thumbnail,
             R.bool.pref_default_value_read_remote_files_for_thumbnail
+        )
+
+    val USE_BUILT_IN_PDF_VIEWER: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_use_built_in_pdf_viewer,
+            R.bool.pref_default_value_use_built_in_pdf_viewer
+        )
+
+    val PDF_VIEWER_SECURE_SCREEN: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_pdf_viewer_secure_screen,
+            R.bool.pref_default_value_pdf_viewer_secure_screen
+        )
+
+    val PDF_VIEWER_HAPTIC_FEEDBACK: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_pdf_viewer_haptic_feedback,
+            R.bool.pref_default_value_pdf_viewer_haptic_feedback
         )
 }

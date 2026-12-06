@@ -8,4 +8,5 @@
 <resources>
 
     <bool name="pref_visible_show_pdf_thumbnail_pre_28">false</bool>
+    <bool name="pref_visible_show_pdf_thumbnail">true</bool>
 </resources>
