@@ -8,17 +8,23 @@ package com.masticshell.android.files.viewer.pdf
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.system.Os
 import android.system.OsConstants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.coroutineContext
 
 data class LoadedPdfSource(
@@ -30,7 +36,10 @@ data class LoadedPdfSource(
     val pfdProvider: () -> ParcelFileDescriptor
 ) : Closeable {
     override fun close() {
-        cachedFile?.delete()
+        cachedFile?.let { file ->
+            PdfSourceLoader.unmarkActiveCacheFile(file)
+            PdfSourceLoader.deleteCacheFileAsync(file)
+        }
     }
 }
 
@@ -38,13 +47,36 @@ object PdfSourceLoader {
     private const val CACHE_SUBDIR = "pdf_viewer"
     private const val STALE_AGE_MS = 12L * 60L * 60L * 1000L
     private const val BUFFER_SIZE = 64 * 1024
+    private const val PROGRESS_THROTTLE_MS = 100L
+    private const val MIN_FREE_HEADROOM_BYTES = 32L * 1024L * 1024L
+
+    private val activeCachePaths = Collections.synchronizedSet(HashSet<String>())
+    private val cleanupExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "PdfCacheCleanup").apply { isDaemon = true }
+    }
+
+    internal fun unmarkActiveCacheFile(file: File) {
+        activeCachePaths.remove(file.absolutePath)
+    }
+
+    internal fun deleteCacheFileAsync(file: File) {
+        cleanupExecutor.execute {
+            try {
+                if (file.exists()) file.delete()
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     fun cleanupStaleCacheFiles(context: Context) {
         val dir = File(context.cacheDir, CACHE_SUBDIR)
         if (!dir.isDirectory) return
         val cutoff = System.currentTimeMillis() - STALE_AGE_MS
         dir.listFiles()?.forEach { file ->
-            if (file.isFile && file.lastModified() < cutoff) {
+            if (file.isFile &&
+                file.absolutePath !in activeCachePaths &&
+                file.lastModified() < cutoff
+            ) {
                 file.delete()
             }
         }
@@ -56,12 +88,33 @@ object PdfSourceLoader {
         extraDisplayName: String?,
         extraDisplayPath: String?,
         extraFileSize: Long,
+        resultSlot: AtomicReference<LoadedPdfSource?>? = null,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
     ): LoadedPdfSource = withContext(Dispatchers.IO) {
         cleanupStaleCacheFiles(context)
 
         var displayName = extraDisplayName?.takeIf { it.isNotBlank() }
         var fileSize = extraFileSize
+        val resolvedPath = extraDisplayPath?.takeIf { it.isNotBlank() }
+            ?: if (uri.scheme == "file") uri.path else null
+
+        // Ultra-fast direct path BEFORE touching ContentResolver IPC: open local files directly
+        // inside :pdf_viewer (zero-copy, instant even for 2 GB+ files, never wakes main process).
+        if (resolvedPath != null) {
+            val localFile = File(resolvedPath)
+            if (localFile.isFile && localFile.canRead() && localFile.length() > 0L) {
+                return@withContext LoadedPdfSource(
+                    originalUri = uri,
+                    displayName = displayName ?: localFile.name,
+                    displayPath = resolvedPath,
+                    fileSize = localFile.length(),
+                    cachedFile = null,
+                    pfdProvider = {
+                        ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                    }
+                )
+            }
+        }
 
         if (uri.scheme == "content" && (displayName == null || fileSize < 0L)) {
             try {
@@ -99,35 +152,15 @@ object PdfSourceLoader {
         val resolvedName = displayName?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
             ?: "document.pdf"
-        val resolvedPath = extraDisplayPath?.takeIf { it.isNotBlank() }
-            ?: if (uri.scheme == "file") uri.path else null
 
-        // Ultra-fast direct path: when we have a readable local file path, open it directly
-        // inside :pdf_viewer without waking the main process or triggering ContentProvider IPC.
-        if (resolvedPath != null) {
-            val localFile = File(resolvedPath)
-            if (localFile.isFile && localFile.canRead() && localFile.length() > 0L) {
-                return@withContext LoadedPdfSource(
-                    originalUri = uri,
-                    displayName = displayName ?: localFile.name,
-                    displayPath = resolvedPath,
-                    fileSize = localFile.length(),
-                    cachedFile = null,
-                    pfdProvider = {
-                        ParcelFileDescriptor.open(localFile, ParcelFileDescriptor.MODE_READ_ONLY)
-                    }
-                )
-            }
-        }
-
-        // Fast path: direct seekable regular file descriptor (local disk, zero copy).
-        if (canOpenDirectlyAsRegularFile(context, uri)) {
-            val directSize = if (fileSize >= 0L) fileSize else tryStatSize(context, uri)
+        // Fast path: direct seekable regular file descriptor (local disk, zero copy, single stat).
+        val directStatSize = probeDirectRegularFileSize(context, uri)
+        if (directStatSize > 0L) {
             return@withContext LoadedPdfSource(
                 originalUri = uri,
                 displayName = resolvedName,
                 displayPath = resolvedPath,
-                fileSize = directSize,
+                fileSize = if (fileSize > 0L) fileSize else directStatSize,
                 cachedFile = null,
                 pfdProvider = {
                     openPfd(context, uri)
@@ -137,11 +170,19 @@ object PdfSourceLoader {
 
         // Streaming path: SMB, SFTP, FTP, WebDAV, FUSE proxy FDs, pipes, external streams.
         val cacheDir = File(context.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
+        if (fileSize > 0L) {
+            val usable = cacheDir.usableSpace
+            if (usable > 0L && (usable <= MIN_FREE_HEADROOM_BYTES || fileSize > usable - MIN_FREE_HEADROOM_BYTES)) {
+                throw IOException("Not enough free storage space to cache this PDF")
+            }
+        }
         val tempFile = File(cacheDir, "${UUID.randomUUID()}.pdf")
+        activeCachePaths.add(tempFile.absolutePath)
         try {
             val input = context.contentResolver.openInputStream(uri)
                 ?: throw IOException("Unable to open PDF input stream")
             var totalCopied = 0L
+            var lastProgressMs = 0L
             onProgress(0L, fileSize)
             input.use { src ->
                 FileOutputStream(tempFile).use { dst ->
@@ -152,13 +193,21 @@ object PdfSourceLoader {
                         if (read <= 0) break
                         dst.write(buffer, 0, read)
                         totalCopied += read
-                        onProgress(totalCopied, fileSize)
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastProgressMs >= PROGRESS_THROTTLE_MS) {
+                            lastProgressMs = now
+                            onProgress(totalCopied, fileSize)
+                        }
                     }
                     dst.flush()
                 }
             }
+            onProgress(totalCopied, fileSize)
             if (totalCopied == 0L) {
                 throw IOException("PDF file is empty")
+            }
+            if (!coroutineContext.isActive) {
+                throw CancellationException("PDF load cancelled")
             }
             LoadedPdfSource(
                 originalUri = uri,
@@ -169,8 +218,9 @@ object PdfSourceLoader {
                 pfdProvider = {
                     ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 }
-            )
+            ).also { resultSlot?.set(it) }
         } catch (t: Throwable) {
+            activeCachePaths.remove(tempFile.absolutePath)
             tempFile.delete()
             throw t
         }
@@ -185,40 +235,29 @@ object PdfSourceLoader {
             ?: throw IOException("Unable to open PDF file descriptor")
     }
 
-    private fun tryStatSize(context: Context, uri: Uri): Long =
-        try {
-            openPfd(context, uri).use { it.statSize }
-        } catch (_: Exception) {
-            -1L
-        }
-
-    private fun canOpenDirectlyAsRegularFile(context: Context, uri: Uri): Boolean {
+    private fun probeDirectRegularFileSize(context: Context, uri: Uri): Long {
         return try {
             openPfd(context, uri).use { pfd ->
                 val fd = pfd.fileDescriptor
                 val stat = Os.fstat(fd)
                 if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size <= 0L) {
-                    return false
+                    return -1L
                 }
-                // Detect FUSE proxy descriptors used for remote SMB/SFTP/WebDAV by FileProvider:
-                // check that seeking succeeds cleanly AND readlink isn't a socket/pipe/proxy.
                 Os.lseek(fd, 0L, OsConstants.SEEK_CUR)
                 if (uri.scheme == "content" && uri.authority?.endsWith(".file_provider") == true) {
-                    // FileProvider encodes toUri() with Uri.encode() inside Uri.Builder.path(),
-                    // which double-encodes '%' in uri.toString(). Decode uri.path cleanly.
                     val rawPath = uri.path.orEmpty()
                     val decodedOnce = Uri.decode(rawPath).trimStart('/')
                     val decodedTwice = Uri.decode(decodedOnce).trimStart('/')
                     if (!decodedOnce.startsWith("file://", ignoreCase = true) &&
                         !decodedTwice.startsWith("file://", ignoreCase = true)
                     ) {
-                        return false
+                        return -1L
                     }
                 }
-                true
+                stat.st_size
             }
         } catch (_: Exception) {
-            false
+            -1L
         }
     }
 }

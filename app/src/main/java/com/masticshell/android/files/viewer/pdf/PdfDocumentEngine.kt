@@ -6,6 +6,7 @@
 package com.masticshell.android.files.viewer.pdf
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
@@ -20,12 +21,15 @@ import android.graphics.pdf.models.selection.SelectionBoundary
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.os.ext.SdkExtensions
 import android.util.Log
 import android.util.LruCache
 import androidx.annotation.RequiresApi
 import androidx.annotation.RequiresExtension
+import com.masticshell.android.files.logging.AppLogStore
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import java.io.Closeable
 import java.io.IOException
@@ -49,7 +53,12 @@ data class PdfSearchMatch(
 
 data class PdfExternalLink(val uri: Uri, val bounds: List<RectF>)
 
-data class PdfGotoLink(val targetPage: Int, val bounds: List<RectF>)
+data class PdfGotoLink(
+    val targetPage: Int,
+    val bounds: List<RectF>,
+    val destinationX: Float? = null,
+    val destinationY: Float? = null
+)
 
 data class PdfPageLinks(
     val externalLinks: List<PdfExternalLink> = emptyList(),
@@ -80,11 +89,15 @@ class PdfDocumentEngine private constructor(
     private val pfd: ParcelFileDescriptor,
     val pageCount: Int,
     val metadata: PdfDocumentMetadata,
-    private val initialPageSizes: Array<PdfPageSize>
+    private val initialPageSizes: Array<PdfPageSize>,
+    private val appContext: Context?
 ) : Closeable {
 
     private val executor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "PdfRendererThread").apply { priority = Thread.NORM_PRIORITY }
+        Thread(r, "PdfRendererThread").apply {
+            priority = Thread.NORM_PRIORITY
+            isDaemon = true
+        }
     }
     private val dispatcher = executor.asCoroutineDispatcher()
     private val closed = AtomicBoolean(false)
@@ -116,6 +129,69 @@ class PdfDocumentEngine private constructor(
     val supportsSearch: Boolean get() = backend.supportsAdvanced
     val supportsSelection: Boolean get() = backend.supportsAdvanced
     val supportsLinks: Boolean get() = backend.supportsAdvanced
+    val supportsPassword: Boolean get() = backend.supportsAdvanced
+
+    fun trimMemory(aggressive: Boolean) {
+        if (closed.get()) return
+        if (aggressive) {
+            pageCache.evictAll()
+            thumbnailCache.evictAll()
+        } else {
+            pageCache.trimToSize(pageCache.size() / 2)
+            thumbnailCache.trimToSize(thumbnailCache.size() / 2)
+        }
+    }
+
+    fun hasUnmeasuredPages(): Boolean = synchronized(pageSizes) {
+        pageSizes.any { !it.measured }
+    }
+
+    /**
+     * Gradually measures remaining unmeasured page dimensions in small batches during idle time
+     * so cold opening 2 GB / multi-thousand-page PDFs stays instantaneous.
+     * Returns true if any newly measured page differed from its initial placeholder dimensions.
+     */
+    suspend fun measureNextUnmeasuredBatch(startIndex: Int, batchSize: Int = 12): Boolean {
+        if (closed.get() || pageCount <= 1) return false
+        val toMeasure = ArrayList<Int>(batchSize)
+        synchronized(pageSizes) {
+            val start = startIndex.coerceIn(0, pageCount - 1)
+            for (offset in 0 until pageCount) {
+                val idx = (start + offset) % pageCount
+                if (!pageSizes[idx].measured) {
+                    toMeasure += idx
+                    if (toMeasure.size >= batchSize) break
+                }
+            }
+        }
+        if (toMeasure.isEmpty()) return false
+        return withContext(dispatcher) {
+            if (closed.get() || !isActive) return@withContext false
+            var anyChanged = false
+            for (idx in toMeasure) {
+                if (closed.get() || !isActive) break
+                val prev = getPageSizeSnapshot(idx)
+                if (prev.measured) continue
+                val measured = try {
+                    backend.measurePage(idx)
+                } catch (_: Throwable) {
+                    // Mark failed/corrupt page as measured with fallback size so background
+                    // measurement never enters an infinite retry loop.
+                    if (!closed.get()) {
+                        synchronized(pageSizes) { pageSizes[idx] = prev.copy(measured = true) }
+                    }
+                    continue
+                }
+                synchronized(pageSizes) {
+                    pageSizes[idx] = measured
+                }
+                if (measured.widthPt != prev.widthPt || measured.heightPt != prev.heightPt) {
+                    anyChanged = true
+                }
+            }
+            anyChanged
+        }
+    }
 
     fun getPageSizeSnapshot(pageIndex: Int): PdfPageSize =
         synchronized(pageSizes) { pageSizes[pageIndex.coerceIn(0, pageCount - 1)] }
@@ -173,29 +249,57 @@ class PdfDocumentEngine private constructor(
         return withContext(dispatcher) {
             if (closed.get()) return@withContext null
             getCachedPageBitmap(pageIndex, bucketW)?.let { return@withContext it }
+            val startMs = SystemClock.elapsedRealtime()
             try {
-                val (bmp, measured) = renderWithOomRetry(pageIndex, bucketW)
+                val (bmp, measured, cachedBucketW) = renderWithOomRetry(pageIndex, bucketW)
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                if (elapsed >= SLOW_RENDER_LOG_MS) {
+                    appContext?.let { ctx ->
+                        AppLogStore.logActivity(
+                            ctx,
+                            "PDF",
+                            "Slow base render page=${pageIndex + 1} (${elapsed}ms, ${bmp.width}x${bmp.height})"
+                        )
+                    }
+                }
                 bmp.prepareToDraw()
                 synchronized(pageSizes) { pageSizes[pageIndex] = measured }
                 if (!closed.get()) {
-                    pageCache.put(pageIndex, CachedPage(bucketW, bmp))
+                    pageCache.put(pageIndex, CachedPage(cachedBucketW, bmp))
                 }
                 bmp
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to render PDF page $pageIndex at width $bucketW", t)
+                appContext?.let { ctx ->
+                    AppLogStore.logError(
+                        ctx,
+                        "PDF",
+                        "Base render failed page=${pageIndex + 1} w=$bucketW",
+                        t
+                    )
+                }
                 null
             }
         }
     }
 
-    private fun renderWithOomRetry(pageIndex: Int, widthPx: Int): Pair<Bitmap, PdfPageSize> {
+    private fun renderWithOomRetry(pageIndex: Int, widthPx: Int): Triple<Bitmap, PdfPageSize, Int> {
         return try {
-            backend.renderFullPage(pageIndex, widthPx)
+            val (bmp, measured) = backend.renderFullPage(pageIndex, widthPx)
+            Triple(bmp, measured, widthPx)
         } catch (_: OutOfMemoryError) {
             pageCache.trimToSize(pageCache.size() / 2)
             thumbnailCache.trimToSize(thumbnailCache.size() / 2)
-            val reducedW = max(320, (widthPx * 0.72f).roundToInt())
-            backend.renderFullPage(pageIndex, reducedW)
+            val reducedW = max(320, (widthPx * 0.65f).roundToInt())
+            appContext?.let { ctx ->
+                AppLogStore.logActivity(
+                    ctx,
+                    "PDF",
+                    "OOM recovering base page=${pageIndex + 1} ($widthPx -> $reducedW px)"
+                )
+            }
+            val (bmp, measured) = backend.renderFullPage(pageIndex, reducedW)
+            Triple(bmp, measured, reducedW)
         }
     }
 
@@ -209,8 +313,8 @@ class PdfDocumentEngine private constructor(
         if (outWidthPx < 8 || outHeightPx < 8 || pdfCropRect.width() <= 0f || pdfCropRect.height() <= 0f) {
             return null
         }
-        // Guard bitmap allocation (max 2400px side for crisp 1:1 tiles on FHD+ displays).
-        val maxSide = 2400
+        // Guard bitmap allocation (800x800 tiles with 1200px hard ceiling for bounded memory).
+        val maxSide = 1200
         var w = outWidthPx
         var h = outHeightPx
         val longest = max(w, h)
@@ -221,8 +325,36 @@ class PdfDocumentEngine private constructor(
         }
         return withContext(dispatcher) {
             if (closed.get()) return@withContext null
+            val startMs = SystemClock.elapsedRealtime()
             try {
-                backend.renderRegion(pageIndex, pdfCropRect, w, h).also { it.prepareToDraw() }
+                val bmp = try {
+                    backend.renderRegion(pageIndex, pdfCropRect, w, h)
+                } catch (_: OutOfMemoryError) {
+                    pageCache.trimToSize(pageCache.size() / 2)
+                    thumbnailCache.trimToSize(thumbnailCache.size() / 2)
+                    val rw = max(64, (w * 0.65f).roundToInt())
+                    val rh = max(64, (h * 0.65f).roundToInt())
+                    appContext?.let { ctx ->
+                        AppLogStore.logActivity(
+                            ctx,
+                            "PDF",
+                            "OOM recovering tile page=${pageIndex + 1} (${w}x${h} -> ${rw}x${rh})"
+                        )
+                    }
+                    backend.renderRegion(pageIndex, pdfCropRect, rw, rh)
+                }
+                val elapsed = SystemClock.elapsedRealtime() - startMs
+                if (elapsed >= SLOW_RENDER_LOG_MS) {
+                    appContext?.let { ctx ->
+                        AppLogStore.logActivity(
+                            ctx,
+                            "PDF",
+                            "Slow tile render page=${pageIndex + 1} (${elapsed}ms, ${bmp.width}x${bmp.height})"
+                        )
+                    }
+                }
+                bmp.prepareToDraw()
+                bmp
             } catch (t: Throwable) {
                 Log.w(TAG, "Failed to render HD tile for page $pageIndex (${w}x${h})", t)
                 null
@@ -331,7 +463,7 @@ class PdfDocumentEngine private constructor(
     }
 
     private fun quantizeWidth(w: Int): Int {
-        val clamped = w.coerceIn(240, 1600)
+        val clamped = w.coerceIn(240, 1800)
         return ((clamped + 63) / 64) * 64
     }
 
@@ -396,8 +528,7 @@ class PdfDocumentEngine private constructor(
             renderer.openPage(index).use { page ->
                 val pw = max(1, page.width)
                 val ph = max(1, page.height)
-                val outH = max(1, (widthPx.toFloat() * ph / pw).roundToInt()).coerceAtMost(MAX_BASE_PAGE_HEIGHT)
-                val outW = max(1, (outH.toFloat() * pw / ph).roundToInt())
+                val (outW, outH) = computeSafeBaseBitmapSize(widthPx, pw, ph)
                 val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(Color.WHITE)
                 try {
@@ -439,8 +570,11 @@ class PdfDocumentEngine private constructor(
         override fun getLinks(index: Int): PdfPageLinks =
             renderer.openPage(index).use { page ->
                 val ext = page.linkContents.map { PdfExternalLink(it.uri, it.bounds) }
-                val goto = page.gotoLinks.map {
-                    PdfGotoLink(it.destination.pageNumber, it.bounds)
+                val goto = page.gotoLinks.map { link ->
+                    val dest = link.destination
+                    val dx = dest.xCoordinate.takeIf { it.isFinite() && it >= 0f }
+                    val dy = dest.yCoordinate.takeIf { it.isFinite() && it >= 0f }
+                    PdfGotoLink(dest.pageNumber, link.bounds, dx, dy)
                 }
                 PdfPageLinks(ext, goto)
             }
@@ -460,7 +594,14 @@ class PdfDocumentEngine private constructor(
 
         override fun selectAllOnPage(index: Int): PdfTextSelectionResult? =
             renderer.openPage(index).use { page ->
-                val sel = page.selectContent(
+                val sel = try {
+                    page.selectContent(
+                        SelectionBoundary(Point(0, 0)),
+                        SelectionBoundary(Point(max(1, page.width), max(1, page.height)))
+                    )
+                } catch (_: Throwable) {
+                    null
+                } ?: page.selectContent(
                     SelectionBoundary(0),
                     SelectionBoundary(Int.MAX_VALUE)
                 ) ?: return@use null
@@ -521,14 +662,13 @@ class PdfDocumentEngine private constructor(
             renderer.openPage(index).use { page ->
                 val pw = max(1, page.width)
                 val ph = max(1, page.height)
-                val outH = max(1, (widthPx.toFloat() * ph / pw).roundToInt()).coerceAtMost(MAX_BASE_PAGE_HEIGHT)
-                val outW = max(1, (outH.toFloat() * pw / ph).roundToInt())
+                val (outW, outH) = computeSafeBaseBitmapSize(widthPx, pw, ph)
                 val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(Color.WHITE)
                 try {
                     page.render(bmp, null, null, renderParams)
                 } catch (t: Throwable) {
-                    Log.w(TAG, "Api35 renderParams fallback on page $index", t)
+                    Log.w(TAG, "PreV renderParams fallback on page $index", t)
                     bmp.eraseColor(Color.WHITE)
                     page.render(bmp, null, null, basicRenderParams)
                 }
@@ -547,7 +687,7 @@ class PdfDocumentEngine private constructor(
                 try {
                     page.render(bmp, clip, matrix, renderParams)
                 } catch (t: Throwable) {
-                    Log.w(TAG, "Api35 tile renderParams fallback on page $index", t)
+                    Log.w(TAG, "PreV tile renderParams fallback on page $index", t)
                     bmp.eraseColor(Color.WHITE)
                     page.render(bmp, clip, matrix, basicRenderParams)
                 }
@@ -564,8 +704,11 @@ class PdfDocumentEngine private constructor(
         override fun getLinks(index: Int): PdfPageLinks =
             renderer.openPage(index).use { page ->
                 val ext = page.linkContents.map { PdfExternalLink(it.uri, it.bounds) }
-                val goto = page.gotoLinks.map {
-                    PdfGotoLink(it.destination.pageNumber, it.bounds)
+                val goto = page.gotoLinks.map { link ->
+                    val dest = link.destination
+                    val dx = dest.xCoordinate.takeIf { it.isFinite() && it >= 0f }
+                    val dy = dest.yCoordinate.takeIf { it.isFinite() && it >= 0f }
+                    PdfGotoLink(dest.pageNumber, link.bounds, dx, dy)
                 }
                 PdfPageLinks(ext, goto)
             }
@@ -585,7 +728,14 @@ class PdfDocumentEngine private constructor(
 
         override fun selectAllOnPage(index: Int): PdfTextSelectionResult? =
             renderer.openPage(index).use { page ->
-                val sel = page.selectContent(
+                val sel = try {
+                    page.selectContent(
+                        SelectionBoundary(Point(0, 0)),
+                        SelectionBoundary(Point(max(1, page.width), max(1, page.height)))
+                    )
+                } catch (_: Throwable) {
+                    null
+                } ?: page.selectContent(
                     SelectionBoundary(0),
                     SelectionBoundary(Int.MAX_VALUE)
                 ) ?: return@use null
@@ -615,8 +765,7 @@ class PdfDocumentEngine private constructor(
             renderer.openPage(index).use { page ->
                 val pw = max(1, page.width)
                 val ph = max(1, page.height)
-                val outH = max(1, (widthPx.toFloat() * ph / pw).roundToInt()).coerceAtMost(MAX_BASE_PAGE_HEIGHT)
-                val outW = max(1, (outH.toFloat() * pw / ph).roundToInt())
+                val (outW, outH) = computeSafeBaseBitmapSize(widthPx, pw, ph)
                 val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
                 bmp.eraseColor(Color.WHITE)
                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -644,17 +793,35 @@ class PdfDocumentEngine private constructor(
 
     companion object {
         private const val TAG = "PdfDocumentEngine"
-        private const val EAGER_MEASURE_LIMIT = 40
-        private const val MAX_BASE_PAGE_HEIGHT = 2800
+        private const val MAX_BASE_PAGE_HEIGHT = 3200
+        private const val SLOW_RENDER_LOG_MS = 1500L
+
+        private fun computeSafeBaseBitmapSize(widthPx: Int, pw: Int, ph: Int): Pair<Int, Int> {
+            val safeW = widthPx.coerceIn(1, MAX_BASE_PAGE_HEIGHT)
+            val rawH = safeW.toFloat() * ph / pw
+            return if (rawH > MAX_BASE_PAGE_HEIGHT) {
+                val outH = MAX_BASE_PAGE_HEIGHT
+                val outW = max(1, (outH.toFloat() * pw / ph).roundToInt()).coerceAtMost(MAX_BASE_PAGE_HEIGHT)
+                outW to outH
+            } else {
+                safeW to max(1, rawH.roundToInt())
+            }
+        }
+
+        fun supportsPasswordOnDevice(): Boolean =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM || hasPreVExtension()
 
         @SuppressLint("NewApi")
         fun open(
             pfdProvider: () -> ParcelFileDescriptor,
-            password: String? = null
+            password: String? = null,
+            appContext: Context? = null,
+            initialPageHint: Int = 0
         ): PdfDocumentEngine {
             val pfd = pfdProvider()
+            var backend: Backend? = null
             try {
-                val backend: Backend = when {
+                backend = when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM -> {
                         val renderer = if (password != null) {
                             PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
@@ -677,15 +844,17 @@ class PdfDocumentEngine private constructor(
                 }
                 val count = backend.pageCount
                 if (count <= 0) {
-                    backend.close()
                     throw IOException("PDF contains no pages")
                 }
-                val eagerCount = minOf(count, EAGER_MEASURE_LIMIT)
+                // Fast cold open: measure only page 0 and initialPageHint so opening huge 2 GB
+                // complex vector PDFs never stalls on 40 synchronous page parses.
                 val firstSize = backend.measurePage(0)
+                val hintIdx = initialPageHint.coerceIn(0, count - 1)
+                val hintSize = if (hintIdx > 0) backend.measurePage(hintIdx) else null
                 val sizes = Array(count) { idx ->
                     when {
                         idx == 0 -> firstSize
-                        idx < eagerCount -> backend.measurePage(idx)
+                        idx == hintIdx && hintSize != null -> hintSize
                         else -> PdfPageSize(firstSize.widthPt, firstSize.heightPt, false)
                     }
                 }
@@ -694,12 +863,15 @@ class PdfDocumentEngine private constructor(
                     pfd = pfd,
                     pageCount = count,
                     metadata = backend.buildMetadata(),
-                    initialPageSizes = sizes
+                    initialPageSizes = sizes,
+                    appContext = appContext?.applicationContext
                 )
             } catch (e: SecurityException) {
+                try { backend?.close() } catch (_: Throwable) {}
                 try { pfd.close() } catch (_: Throwable) {}
                 throw PdfPasswordRequiredException(isWrongPassword = password != null, cause = e)
             } catch (t: Throwable) {
+                try { backend?.close() } catch (_: Throwable) {}
                 try { pfd.close() } catch (_: Throwable) {}
                 throw t
             }

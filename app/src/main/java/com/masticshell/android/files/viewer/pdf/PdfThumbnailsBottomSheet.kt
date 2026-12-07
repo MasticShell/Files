@@ -13,7 +13,6 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
-import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -148,6 +147,7 @@ object PdfThumbnailsSheet {
             binding.thumbnailsRecyclerView.updatePadding(bottom = baseBottomPad + nav.bottom)
         }
 
+        var insetsWired = false
         fun configureSheetContainer() {
             dialog.window?.let { win ->
                 WindowCompat.setDecorFitsSystemWindows(win, false)
@@ -161,19 +161,23 @@ object PdfThumbnailsSheet {
             dialog.findViewById<View>(com.google.android.material.R.id.container)?.let { c ->
                 c.fitsSystemWindows = false
                 c.setPadding(0, 0, 0, 0)
-                ViewCompat.setOnApplyWindowInsetsListener(c) { v, insets ->
-                    v.setPadding(0, 0, 0, 0)
-                    applyBottomInsetsOnlyToList(insets)
-                    insets
+                if (!insetsWired) {
+                    ViewCompat.setOnApplyWindowInsetsListener(c) { v, insets ->
+                        v.setPadding(0, 0, 0, 0)
+                        applyBottomInsetsOnlyToList(insets)
+                        insets
+                    }
                 }
             }
             dialog.findViewById<View>(com.google.android.material.R.id.coordinator)?.let { coord ->
                 coord.fitsSystemWindows = false
                 coord.setPadding(0, 0, 0, 0)
-                ViewCompat.setOnApplyWindowInsetsListener(coord) { v, insets ->
-                    v.setPadding(0, 0, 0, 0)
-                    applyBottomInsetsOnlyToList(insets)
-                    insets
+                if (!insetsWired) {
+                    ViewCompat.setOnApplyWindowInsetsListener(coord) { v, insets ->
+                        v.setPadding(0, 0, 0, 0)
+                        applyBottomInsetsOnlyToList(insets)
+                        insets
+                    }
                 }
             }
             val sheet = dialog.findViewById<View>(
@@ -183,11 +187,14 @@ object PdfThumbnailsSheet {
             sheet.background = null
             sheet.elevation = 0f
             sheet.setPadding(0, 0, 0, 0)
-            // Replace BottomSheetBehavior's paddingBottomSystemWindowInsets listener.
-            ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
-                v.setPadding(0, 0, 0, 0)
-                applyBottomInsetsOnlyToList(insets)
-                insets
+            // Replace BottomSheetBehavior's paddingBottomSystemWindowInsets listener once.
+            if (!insetsWired) {
+                ViewCompat.setOnApplyWindowInsetsListener(sheet) { v, insets ->
+                    v.setPadding(0, 0, 0, 0)
+                    applyBottomInsetsOnlyToList(insets)
+                    insets
+                }
+                insetsWired = true
             }
             val lp = sheet.layoutParams
             if (lp.height != sheetHeight) {
@@ -245,7 +252,8 @@ object PdfThumbnailsSheet {
         binding.thumbnailsCloseButton.setOnClickListener { dialog.dismiss() }
 
         dialog.setOnDismissListener {
-            activeJobs.forEach { it.cancel() }
+            // Snapshot before cancelling because invokeOnCompletion mutates activeJobs synchronously.
+            activeJobs.toList().forEach { it.cancel() }
             activeJobs.clear()
         }
         dialog.setOnShowListener {
@@ -257,11 +265,11 @@ object PdfThumbnailsSheet {
     }
 
     private fun resolveAttr(context: Context, attr: Int, fallback: Int): Int {
-        val tv = TypedValue()
-        return if (context.theme.resolveAttribute(attr, tv, true)) {
-            if (tv.resourceId != 0) context.getColor(tv.resourceId) else tv.data
-        } else {
-            fallback
+        val ta = context.obtainStyledAttributes(intArrayOf(attr))
+        return try {
+            ta.getColor(0, fallback)
+        } finally {
+            ta.recycle()
         }
     }
 
@@ -331,8 +339,8 @@ object PdfThumbnailsSheet {
             holder.binding.thumbCard.strokeColor = if (isCurrent) colorPrimary else colorOutline
             holder.binding.root.setOnClickListener { onClick(position) }
 
+            // Never bind multi-megabyte full-resolution pageCache bitmaps into small thumbnail cells.
             val cached = engine.getCachedThumbnail(position)
-                ?: engine.getAnyCachedPageBitmap(position)
             if (cached != null && !cached.isRecycled) {
                 holder.binding.thumbImage.setImageBitmap(cached)
             } else {

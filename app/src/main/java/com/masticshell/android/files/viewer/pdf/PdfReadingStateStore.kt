@@ -124,7 +124,7 @@ object PdfReadingStateStore {
         try {
             val file = PdfViewerContract.stateFile(context)
             file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
+            val tmp = File(file.parentFile, "${file.name}.${android.os.Process.myPid()}.tmp")
             tmp.writeText(root.toString(), Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
                 file.writeText(root.toString(), Charsets.UTF_8)

@@ -275,6 +275,34 @@
         </com.google.android.material.card.MaterialCardView>
     </FrameLayout>
 
+    <!-- Discreet Google Drive style zoom percentage pill (auto-fades 1s after zoom gesture) -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/zoomPillCard"
+        android:layout_width="wrap_content"
+        android:layout_height="30dp"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="76dp"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone"
+        app:cardBackgroundColor="?colorSurfaceContainerHighest"
+        app:cardCornerRadius="15dp"
+        app:cardElevation="3dp"
+        app:strokeColor="?colorOutlineVariant"
+        app:strokeWidth="0.75dp">
+
+        <TextView
+            android:id="@+id/zoomPillText"
+            android:layout_width="wrap_content"
+            android:layout_height="match_parent"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="?android:textColorPrimary"
+            android:textSize="12sp" />
+    </com.google.android.material.card.MaterialCardView>
+
     <!-- Floating text selection action bar (API 35+ / PreV) -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/selectionActionCard"
@@ -386,8 +414,9 @@
 
                 <TextView
                     android:id="@+id/resumePillText"
-                    android:layout_width="wrap_content"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
                     android:ellipsize="end"
                     android:fontFamily="sans-serif-medium"
                     android:maxLines="1"

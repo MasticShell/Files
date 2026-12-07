@@ -9,8 +9,10 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.app.ActivityManager
+import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -19,12 +21,12 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.print.PrintManager
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.format.Formatter
-import android.util.TypedValue
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
@@ -49,6 +51,7 @@ import com.masticshell.android.files.databinding.PdfDisplayModeDialogBinding
 import com.masticshell.android.files.databinding.PdfTextInputDialogBinding
 import com.masticshell.android.files.databinding.PdfViewerActivityBinding
 import com.masticshell.android.files.logging.AppLogStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,6 +60,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.FileInputStream
 import java.util.Locale
+import java.util.TreeMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -86,11 +92,21 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private var statusBarInsetTop = 0
     private var navBarInsetBottom = 0
 
+    private var loadJob: Job? = null
+    private var openJob: Job? = null
     private var searchJob: Job? = null
+    private var zoomPillJob: Job? = null
+    private var loadGen = 0
+    private var searchMatchesByPage = TreeMap<Int, List<PdfSearchMatch>>()
     private var searchMatches: List<PdfSearchMatch> = emptyList()
     private var activeMatchIndex = -1
+    private var activeMatchRef: PdfSearchMatch? = null
     private var currentSelection: PdfTextSelectionResult? = null
+    private var activeDialog: Dialog? = null
     private var resumeAnimator: ObjectAnimator? = null
+    private var resumePillGen = 0
+    private var zoomPillGen = 0
+    private var isZoomPillHiding = false
     private var saveStateJob: Job? = null
 
     private val saveAsLauncher = registerForActivityResult(
@@ -103,7 +119,6 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     override fun attachBaseContext(newBase: Context) {
         runtimeConfig = PdfViewerThemeHelper.loadConfig(newBase)
-        PdfViewerThemeHelper.applyNightMode(super.getDelegate(), runtimeConfig)
         super.attachBaseContext(newBase)
     }
 
@@ -111,6 +126,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         if (!::runtimeConfig.isInitialized) {
             runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
         }
+        PdfViewerThemeHelper.applyNightMode(delegate, runtimeConfig)
         PdfViewerThemeHelper.applyTheme(this, runtimeConfig)
         super.onCreate(savedInstanceState)
         AppLogStore.initialize(applicationContext, isPdfProcess = true)
@@ -151,6 +167,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         handleIncomingIntent(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (::binding.isInitialized) {
+            binding.pdfReaderView.onResumeVisible()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         // Reload disk snapshot so changes to FLAG_SECURE or haptic feedback in Settings apply live.
@@ -167,20 +190,54 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     override fun onPause() {
         super.onPause()
-        persistReadingStateNow()
+        persistReadingStateAsync()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::binding.isInitialized) {
+            binding.pdfReaderView.onTrimMemory(aggressive = false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!::binding.isInitialized) return
+        val aggressive = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        if (aggressive ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        ) {
+            binding.pdfReaderView.onTrimMemory(aggressive)
+        }
     }
 
     override fun onDestroy() {
+        ++loadGen
+        dismissActiveDialog()
         resumeAnimator?.cancel()
+        loadJob?.cancel()
+        openJob?.cancel()
         searchJob?.cancel()
+        zoomPillJob?.cancel()
         saveStateJob?.cancel()
-        persistReadingStateNow()
+        persistReadingStateAsync()
         binding.pdfReaderView.release()
         engine?.close()
         engine = null
         loadedSource?.close()
         loadedSource = null
         super.onDestroy()
+    }
+
+    private fun dismissActiveDialog() {
+        try {
+            activeDialog?.dismiss()
+        } catch (_: Throwable) {
+        }
+        activeDialog = null
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -218,32 +275,49 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         val density = resources.displayMetrics.density
         val baseTopPad = (8 * density).roundToInt()
         val baseBottomPad = (16 * density).roundToInt()
+        val baseTopSidePad = (12 * density).roundToInt()
+        val baseFabSidePad = (16 * density).roundToInt()
         val pillHeight = (56 * density).roundToInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
-            val bars = insets.getInsets(
+            // Use getInsetsIgnoringVisibility so hiding/showing system bars on tap or scroll
+            // NEVER changes document padding or triggers a layout rebuild / page jump!
+            val stableBars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            statusBarInsetTop = bars.top
-            navBarInsetBottom = bars.bottom
+            statusBarInsetTop = stableBars.top
+            navBarInsetBottom = stableBars.bottom
 
-            binding.topBarWrapper.updatePadding(top = bars.top + baseTopPad)
-            binding.fabSpeedDialContainer.updatePadding(bottom = bars.bottom + baseBottomPad)
+            binding.topBarWrapper.updatePadding(
+                left = stableBars.left + baseTopSidePad,
+                top = stableBars.top + baseTopPad,
+                right = stableBars.right + baseTopSidePad
+            )
+            binding.fabSpeedDialContainer.updatePadding(
+                right = stableBars.right + baseFabSidePad,
+                bottom = stableBars.bottom + baseBottomPad
+            )
+
+            val zoomLp = binding.zoomPillCard.layoutParams as android.widget.FrameLayout.LayoutParams
+            zoomLp.topMargin = stableBars.top + pillHeight + (14 * density).roundToInt()
+            binding.zoomPillCard.layoutParams = zoomLp
 
             val resumeLp = binding.resumePillCard.layoutParams as android.widget.FrameLayout.LayoutParams
-            resumeLp.bottomMargin = bars.bottom + (20 * density).roundToInt()
+            resumeLp.bottomMargin = stableBars.bottom + (20 * density).roundToInt()
+            resumeLp.marginStart = stableBars.left + (16 * density).roundToInt()
             binding.resumePillCard.layoutParams = resumeLp
 
             val selLp = binding.selectionActionCard.layoutParams as android.widget.FrameLayout.LayoutParams
-            selLp.bottomMargin = bars.bottom + (88 * density).roundToInt()
+            selLp.bottomMargin = stableBars.bottom + (88 * density).roundToInt()
             binding.selectionActionCard.layoutParams = selLp
 
-            val docTop = bars.top + pillHeight + (20 * density).roundToInt()
-            val docBottom = bars.bottom + (28 * density).roundToInt()
-            binding.pdfReaderView.setDocumentPadding(docTop, docBottom)
+            val docTop = stableBars.top + pillHeight + (20 * density).roundToInt()
+            val docBottom = stableBars.bottom + (28 * density).roundToInt()
+            binding.pdfReaderView.setDocumentPadding(docTop, docBottom, stableBars.left, stableBars.right)
             binding.fastScrollerView.setTrackInsets(
-                bars.top + pillHeight + (24 * density).roundToInt(),
-                bars.bottom + (92 * density).roundToInt()
+                topPx = stableBars.top + pillHeight + (24 * density).roundToInt(),
+                bottomPx = stableBars.bottom + (92 * density).roundToInt(),
+                endPx = stableBars.right
             )
             insets
         }
@@ -356,7 +430,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             setSpeedDialOpen(false)
             val eng = engine ?: return@setOnClickListener
-            PdfThumbnailsSheet.show(this, eng, lifecycleScope, currentPageIndex) { pageIdx ->
+            dismissActiveDialog()
+            activeDialog = PdfThumbnailsSheet.show(this, eng, lifecycleScope, currentPageIndex) { pageIdx ->
                 binding.pdfReaderView.jumpToPage(pageIdx, notifyUserScroll = true)
             }
         }
@@ -516,6 +591,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     private fun showResumePill(resumedPageOneBased: Int) {
         resumeAnimator?.cancel()
+        binding.resumePillCard.animate().cancel()
+        val gen = ++resumePillGen
         binding.resumePillText.text = getString(
             R.string.pdf_viewer_resume_page_format,
             resumedPageOneBased
@@ -539,7 +616,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 private var cancelled = false
                 override fun onAnimationCancel(animation: Animator) { cancelled = true }
                 override fun onAnimationEnd(animation: Animator) {
-                    if (!cancelled) dismissResumePill(immediate = false)
+                    if (!cancelled && resumePillGen == gen) dismissResumePill(immediate = false)
                 }
             })
             start()
@@ -549,6 +626,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private fun dismissResumePill(immediate: Boolean) {
         resumeAnimator?.cancel()
         resumeAnimator = null
+        binding.resumePillCard.animate().cancel()
+        val gen = ++resumePillGen
         if (!binding.resumePillCard.isVisible) return
         if (immediate) {
             binding.resumePillCard.visibility = View.GONE
@@ -558,7 +637,11 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             .alpha(0f)
             .translationY(16f * resources.displayMetrics.density)
             .setDuration(200L)
-            .withEndAction { binding.resumePillCard.visibility = View.GONE }
+            .withEndAction {
+                if (resumePillGen == gen) {
+                    binding.resumePillCard.visibility = View.GONE
+                }
+            }
             .start()
     }
 
@@ -595,7 +678,22 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.subtitleText.isVisible = false
         updateTaskLabel(preliminaryName)
 
-        // Reset previous document if reloaded via onNewIntent
+        // Reset previous document and cancel any in-flight tasks if reloaded via onNewIntent
+        val gen = ++loadGen
+        dismissActiveDialog()
+        saveStateJob?.cancel()
+        persistReadingStateAsync()
+        stateKey = null
+        currentSelection = null
+        binding.selectionActionCard.isVisible = false
+        loadJob?.cancel()
+        openJob?.cancel()
+        searchJob?.cancel()
+        zoomPillJob?.cancel()
+        isZoomPillHiding = false
+        binding.zoomPillCard.animate().cancel()
+        binding.zoomPillCard.isVisible = false
+        if (isSearchMode) exitSearchMode()
         setSpeedDialOpen(false)
         dismissResumePill(immediate = true)
         binding.pdfReaderView.release()
@@ -610,7 +708,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.loadingText.text = getString(R.string.pdf_viewer_loading)
         binding.mainFabCard.isVisible = false
 
-        lifecycleScope.launch {
+        loadJob = lifecycleScope.launch {
+            val loadedRef = AtomicReference<LoadedPdfSource?>(null)
             try {
                 val source = PdfSourceLoader.load(
                     context = this@PdfViewerActivity,
@@ -618,15 +717,17 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     extraDisplayName = extraName,
                     extraDisplayPath = extraPath,
                     extraFileSize = extraSize,
+                    resultSlot = loadedRef,
                     onProgress = { read, total ->
                         runOnUiThread {
+                            if (isDestroyed || isFinishing || loadGen != gen) return@runOnUiThread
                             binding.loadingProgressBar.isVisible = true
-                            if (total > 0L) {
+                            val permille = PdfViewportMath.computeStreamingPermille(read, total)
+                            if (permille >= 0) {
                                 binding.loadingProgressBar.isIndeterminate = false
                                 binding.loadingProgressBar.max = 1000
-                                binding.loadingProgressBar.progress =
-                                    ((read * 1000L) / total).toInt().coerceIn(0, 1000)
-                                val pct = ((read * 100L) / total).toInt().coerceIn(0, 100)
+                                binding.loadingProgressBar.progress = permille
+                                val pct = (permille / 10).coerceIn(0, 100)
                                 binding.loadingText.text = getString(
                                     R.string.pdf_viewer_downloading_percent_format,
                                     pct
@@ -640,12 +741,22 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                             }
                         }
                     }
-                )
+                ).also { loadedRef.set(it) }
+                if (!isActive || isDestroyed || isFinishing || loadGen != gen) {
+                    loadedRef.getAndSet(null)?.close()
+                    return@launch
+                }
                 loadedSource = source
+                loadedRef.set(null)
                 binding.titleText.text = source.displayName
                 updateTaskLabel(source.displayName)
                 openDocumentWithPassword(source, password = null)
+            } catch (e: CancellationException) {
+                loadedRef.getAndSet(null)?.close()
+                throw e
             } catch (e: Exception) {
+                loadedRef.getAndSet(null)?.close()
+                if (isDestroyed || isFinishing || loadGen != gen) return@launch
                 AppLogStore.logError(
                     this@PdfViewerActivity,
                     "PDF",
@@ -658,26 +769,39 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun openDocumentWithPassword(source: LoadedPdfSource, password: String?) {
+        openJob?.cancel()
+        val gen = loadGen
         binding.loadingContainer.isVisible = true
         binding.loadingProgressBar.isVisible = false
         binding.loadingText.text = getString(R.string.pdf_viewer_loading)
         binding.errorContainer.isVisible = false
 
-        lifecycleScope.launch {
+        openJob = lifecycleScope.launch {
+            val openedRef = AtomicReference<PdfDocumentEngine?>(null)
             try {
-                val opened = withContext(Dispatchers.IO) {
-                    PdfDocumentEngine.open(source.pfdProvider, password)
-                }
-                engine = opened
                 val key = PdfReadingStateStore.computeKey(
                     source.originalUri,
                     source.displayPath,
                     source.fileSize
                 )
-                stateKey = key
                 val saved = withContext(Dispatchers.IO) {
                     PdfReadingStateStore.load(this@PdfViewerActivity, key)
                 }
+                val opened = withContext(Dispatchers.IO) {
+                    PdfDocumentEngine.open(
+                        pfdProvider = source.pfdProvider,
+                        password = password,
+                        appContext = applicationContext,
+                        initialPageHint = saved.lastPageIndex
+                    ).also { openedRef.set(it) }
+                }
+                if (!isActive || isDestroyed || isFinishing || loadGen != gen) {
+                    openedRef.getAndSet(null)?.close()
+                    return@launch
+                }
+                engine = opened
+                openedRef.set(null)
+                stateKey = key
                 currentDisplayMode = saved.displayMode
                 currentCoverPage = saved.coverPage
                 val initialPage = saved.lastPageIndex.coerceIn(0, opened.pageCount - 1)
@@ -711,14 +835,21 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     "PDF",
                     "Opened PDF (${opened.pageCount} pages): ${source.displayPath ?: source.displayName}"
                 )
+            } catch (e: CancellationException) {
+                openedRef.getAndSet(null)?.close()
+                throw e
             } catch (e: PdfPasswordRequiredException) {
+                openedRef.getAndSet(null)?.close()
+                if (isDestroyed || isFinishing || loadGen != gen) return@launch
                 binding.loadingContainer.isVisible = false
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                if (!PdfDocumentEngine.supportsPasswordOnDevice()) {
                     showError(getString(R.string.pdf_viewer_error_password_unsupported))
                 } else {
                     showPasswordDialog(source, isWrongPassword = e.isWrongPassword)
                 }
             } catch (e: Exception) {
+                openedRef.getAndSet(null)?.close()
+                if (isDestroyed || isFinishing || loadGen != gen) return@launch
                 AppLogStore.logError(
                     this@PdfViewerActivity,
                     "PDF",
@@ -779,7 +910,48 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             show = fromUserScroll
         )
         if (fromUserScroll) {
+            if (binding.resumePillCard.isVisible) {
+                dismissResumePill(immediate = false)
+            }
             scheduleSaveReadingState()
+        }
+    }
+
+    override fun onZoomChanged(zoom: Float, fromUserGesture: Boolean) {
+        if (!fromUserGesture || !::binding.isInitialized) return
+        val pct = (zoom * 100f).roundToInt().coerceIn(50, 2500)
+        binding.zoomPillText.text = "$pct%"
+        zoomPillJob?.cancel()
+        val gen = ++zoomPillGen
+        // Never cancel/restart the fade-in animator on every 120Hz pinch frame once visible.
+        if (!binding.zoomPillCard.isVisible || isZoomPillHiding) {
+            isZoomPillHiding = false
+            binding.zoomPillCard.animate().cancel()
+            val hiddenShift = if (isChromeVisible) 0f else -(56f * resources.displayMetrics.density)
+            binding.zoomPillCard.translationY = hiddenShift
+            if (!binding.zoomPillCard.isVisible) {
+                binding.zoomPillCard.alpha = 0f
+                binding.zoomPillCard.visibility = View.VISIBLE
+            }
+            binding.zoomPillCard.animate()
+                .alpha(1f)
+                .setDuration(110L)
+                .start()
+        }
+        zoomPillJob = lifecycleScope.launch {
+            delay(1000L)
+            if (zoomPillGen != gen) return@launch
+            isZoomPillHiding = true
+            binding.zoomPillCard.animate()
+                .alpha(0f)
+                .setDuration(220L)
+                .withEndAction {
+                    if (zoomPillGen == gen) {
+                        isZoomPillHiding = false
+                        binding.zoomPillCard.visibility = View.GONE
+                    }
+                }
+                .start()
         }
     }
 
@@ -844,6 +1016,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 .setInterpolator(interp)
                 .withStartAction { binding.topBarWrapper.isVisible = true }
                 .start()
+            if (binding.zoomPillCard.isVisible) {
+                binding.zoomPillCard.animate()
+                    .translationY(0f)
+                    .setDuration(200L)
+                    .setInterpolator(interp)
+                    .start()
+            }
             if (engine != null) {
                 binding.fabSpeedDialContainer.animate()
                     .translationY(0f)
@@ -864,6 +1043,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 .setInterpolator(interp)
                 .withEndAction { if (!isChromeVisible) binding.topBarWrapper.isVisible = false }
                 .start()
+            if (binding.zoomPillCard.isVisible) {
+                binding.zoomPillCard.animate()
+                    .translationY(-(56f * resources.displayMetrics.density))
+                    .setDuration(200L)
+                    .setInterpolator(interp)
+                    .start()
+            }
             val bottomShift = (104f * resources.displayMetrics.density) + navBarInsetBottom
             binding.fabSpeedDialContainer.animate()
                 .translationY(bottomShift)
@@ -903,11 +1089,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     private fun clearSearchResults() {
         searchJob?.cancel()
+        searchMatchesByPage.clear()
         searchMatches = emptyList()
         activeMatchIndex = -1
+        activeMatchRef = null
         binding.searchProgress.isVisible = false
         binding.searchCounterText.isVisible = false
-        binding.pdfReaderView.setSearchResults(emptyList(), null)
+        binding.pdfReaderView.setSearchResultsMap(emptyMap(), null, scrollToActive = false)
     }
 
     private fun scheduleSearch(query: String) {
@@ -918,49 +1106,85 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             return
         }
         val eng = engine ?: return
+        val startPage = currentPageIndex.coerceIn(0, eng.pageCount - 1)
         searchJob = lifecycleScope.launch {
             delay(240L)
             binding.searchProgress.isVisible = true
             binding.searchCounterText.isVisible = false
-            val found = mutableListOf<PdfSearchMatch>()
+            searchMatchesByPage.clear()
+            searchMatches = emptyList()
+            activeMatchIndex = -1
+            activeMatchRef = null
             var jumped = false
-            for (page in 0..<eng.pageCount) {
+            var dirtySinceSync = false
+            var lastSyncMs = 0L
+
+            fun syncSearchUi(scrollToActive: Boolean) {
+                val flat = ArrayList<PdfSearchMatch>()
+                for (list in searchMatchesByPage.values) {
+                    flat.addAll(list)
+                }
+                searchMatches = flat
+                val ref = activeMatchRef
+                activeMatchIndex = if (ref != null) {
+                    flat.indexOfFirst { it === ref }.coerceAtLeast(if (flat.isEmpty()) -1 else 0)
+                } else if (flat.isNotEmpty()) {
+                    0
+                } else {
+                    -1
+                }
+                if (activeMatchIndex in flat.indices) {
+                    activeMatchRef = flat[activeMatchIndex]
+                }
+                binding.pdfReaderView.setSearchResultsMap(
+                    matchesByPage = LinkedHashMap(searchMatchesByPage),
+                    active = searchMatches.getOrNull(activeMatchIndex),
+                    scrollToActive = scrollToActive
+                )
+                updateSearchCounter()
+                dirtySinceSync = false
+                lastSyncMs = SystemClock.elapsedRealtime()
+            }
+
+            // Scan circularly starting from the current page so nearby hits appear immediately,
+            // keep per-page hits in an O(log P) TreeMap, and throttle UI list syncs during huge scans.
+            for (offset in 0..<eng.pageCount) {
                 if (!isActive) return@launch
+                val page = (startPage + offset) % eng.pageCount
                 val pageMatches = eng.searchPage(page, trimmed)
                 if (pageMatches.isNotEmpty()) {
-                    found += pageMatches
-                    searchMatches = found.toList()
+                    searchMatchesByPage[page] = pageMatches
+                    dirtySinceSync = true
                     if (!jumped) {
-                        val firstFromHere = found.indexOfFirst { it.pageIndex >= currentPageIndex }
-                        activeMatchIndex = if (firstFromHere >= 0) firstFromHere else 0
+                        activeMatchRef = pageMatches.first()
                         jumped = true
-                        binding.pdfReaderView.setSearchResults(
-                            searchMatches,
-                            searchMatches[activeMatchIndex]
-                        )
-                    } else {
-                        binding.pdfReaderView.setSearchResults(
-                            searchMatches,
-                            searchMatches.getOrNull(activeMatchIndex)
-                        )
+                        syncSearchUi(scrollToActive = true)
+                    } else if (SystemClock.elapsedRealtime() - lastSyncMs >= 160L) {
+                        syncSearchUi(scrollToActive = false)
                     }
-                    updateSearchCounter()
                 }
             }
             binding.searchProgress.isVisible = false
-            searchMatches = found
-            if (found.isEmpty()) {
+            if (dirtySinceSync) {
+                syncSearchUi(scrollToActive = false)
+            } else if (searchMatches.isEmpty()) {
                 activeMatchIndex = -1
-                binding.pdfReaderView.setSearchResults(emptyList(), null)
+                activeMatchRef = null
+                binding.pdfReaderView.setSearchResultsMap(emptyMap(), null, scrollToActive = false)
+                updateSearchCounter()
             }
-            updateSearchCounter()
         }
     }
 
     private fun navigateSearchResult(delta: Int) {
         if (searchMatches.isEmpty()) return
         activeMatchIndex = (activeMatchIndex + delta + searchMatches.size) % searchMatches.size
-        binding.pdfReaderView.setSearchResults(searchMatches, searchMatches[activeMatchIndex])
+        activeMatchRef = searchMatches[activeMatchIndex]
+        binding.pdfReaderView.setSearchResultsMap(
+            matchesByPage = LinkedHashMap(searchMatchesByPage),
+            active = activeMatchRef,
+            scrollToActive = true
+        )
         updateSearchCounter()
     }
 
@@ -983,6 +1207,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     // region Dialogs
 
     private fun showPasswordDialog(source: LoadedPdfSource, isWrongPassword: Boolean) {
+        if (isFinishing || isDestroyed) return
+        dismissActiveDialog()
         val dlgBinding = PdfTextInputDialogBinding.inflate(layoutInflater)
         dlgBinding.inputLayout.hint = getString(R.string.pdf_viewer_password_hint)
         dlgBinding.inputLayout.endIconMode =
@@ -1003,6 +1229,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 openDocumentWithPassword(source, pw)
             }
             .create()
+        activeDialog = dialog
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         dialog.show()
         dlgBinding.editText.requestFocus()
@@ -1071,7 +1298,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 currentDisplayMode = newMode
                 currentCoverPage = newCover
                 binding.pdfReaderView.setDisplayMode(newMode, newCover)
-                persistReadingStateNow()
+                persistReadingStateAsync()
             }
             .show()
     }
@@ -1172,17 +1399,25 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     } else {
                         contentResolver.openInputStream(src.originalUri)
                     } ?: throw IllegalStateException("Cannot read PDF")
-                    val output = contentResolver.openOutputStream(destUri)
-                        ?: throw IllegalStateException("Cannot write destination file")
-                    input.use { i -> output.use { o -> i.copyTo(o, 64 * 1024) } }
+                    input.use { i ->
+                        val output = contentResolver.openOutputStream(destUri)
+                            ?: throw IllegalStateException("Cannot write destination file")
+                        output.use { o -> i.copyTo(o, 64 * 1024) }
+                    }
                 }
-                Toast.makeText(this@PdfViewerActivity, R.string.pdf_viewer_saved, Toast.LENGTH_SHORT).show()
+                if (!isDestroyed && !isFinishing) {
+                    Toast.makeText(this@PdfViewerActivity, R.string.pdf_viewer_saved, Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(
-                    this@PdfViewerActivity,
-                    e.localizedMessage ?: getString(R.string.pdf_viewer_save_failed),
-                    Toast.LENGTH_LONG
-                ).show()
+                if (!isDestroyed && !isFinishing) {
+                    Toast.makeText(
+                        this@PdfViewerActivity,
+                        e.localizedMessage ?: getString(R.string.pdf_viewer_save_failed),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
             }
         }
     }
@@ -1209,14 +1444,15 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         saveStateJob?.cancel()
         saveStateJob = lifecycleScope.launch {
             delay(400L)
-            persistReadingStateNow()
+            persistReadingStateAsync()
         }
     }
 
-    private fun persistReadingStateNow() {
+    private fun persistReadingStateAsync() {
         val key = stateKey ?: return
         if (engine == null) return
         val src = loadedSource
+        val appCtx = applicationContext
         val state = PdfReadingState(
             lastPageIndex = currentPageIndex,
             displayMode = currentDisplayMode,
@@ -1229,7 +1465,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             fileSize = src?.fileSize
                 ?: (intent?.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) ?: -1L)
         )
-        PdfReadingStateStore.save(this, key, state)
+        stateIoExecutor.execute {
+            PdfReadingStateStore.save(appCtx, key, state)
+        }
     }
 
     private fun triggerHaptic(constant: Int) {
@@ -1251,9 +1489,19 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun resolveAttrColor(attr: Int, fallback: Int): Int {
-        val tv = TypedValue()
-        return if (theme.resolveAttribute(attr, tv, true)) tv.data else fallback
+        val ta = obtainStyledAttributes(intArrayOf(attr))
+        return try {
+            ta.getColor(0, fallback)
+        } finally {
+            ta.recycle()
+        }
     }
 
     // endregion
+
+    companion object {
+        private val stateIoExecutor = Executors.newSingleThreadExecutor { r ->
+            Thread(r, "PdfStateWriter").apply { isDaemon = true }
+        }
+    }
 }
