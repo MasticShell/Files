@@ -170,6 +170,8 @@ import com.masticshell.android.files.util.viewModels
 import com.masticshell.android.files.util.withChooser
 import com.masticshell.android.files.viewer.image.ImageViewerActivity
 import com.masticshell.android.files.viewer.text.TextEditorActivity
+import com.masticshell.android.files.viewer.text.TextEditorContract
+import com.masticshell.android.files.viewer.text.TextFileFormatHelper
 import java.io.File
 
 class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.Listener,
@@ -2347,21 +2349,47 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         val effectiveChooser = withChooser || rule == DefaultAppRule.AlwaysAsk
+        val category = DefaultAppCategory.fromMimeAndExt(mimeType, file.extension)
+        val isTextLike = category == DefaultAppCategory.TEXT ||
+            TextFileFormatHelper.isEditableTextFileName(file.name)
         val intent = path.fileProviderUri.createViewIntent(mimeType)
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             .apply {
                 if (mimeType != MimeType.PDF) {
                     extraPath = path
                 }
+                if (isTextLike) {
+                    putExtra(TextEditorContract.EXTRA_RETURN_TO_FILES, true)
+                }
                 maybeAddImageViewerActivityExtras(this, path, mimeType)
                 when (rule) {
                     DefaultAppRule.BuiltIn -> {
-                        when (DefaultAppCategory.fromMimeAndExt(mimeType, file.extension)) {
+                        when (category) {
                             DefaultAppCategory.IMAGES ->
                                 setClass(ctx, ImageViewerActivity::class.java)
                             DefaultAppCategory.TEXT ->
                                 setClass(ctx, TextEditorActivity::class.java)
-                            else -> {}
+                            else -> if (isTextLike) {
+                                setClass(ctx, TextEditorActivity::class.java)
+                            }
+                        }
+                    }
+                    DefaultAppRule.Default -> {
+                        if (!effectiveChooser && isTextLike) {
+                            val resolved = try {
+                                @Suppress("DEPRECATION")
+                                ctx.packageManager.resolveActivity(
+                                    this,
+                                    PackageManager.MATCH_DEFAULT_ONLY
+                                )?.activityInfo
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (resolved?.packageName == ctx.packageName &&
+                                resolved.name == TextEditorActivity::class.java.name
+                            ) {
+                                setClass(ctx, TextEditorActivity::class.java)
+                            }
                         }
                     }
                     is DefaultAppRule.ExternalApp -> {

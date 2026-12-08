@@ -30,7 +30,7 @@
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
             android:layout_marginTop="8dp"
-            android:layout_marginBottom="6dp"
+            android:layout_marginBottom="4dp"
             app:layout_scrollFlags="scroll|enterAlways|snap">
 
             <androidx.appcompat.widget.Toolbar
@@ -39,7 +39,38 @@
                 android:layout_height="?actionBarSize"
                 android:paddingStart="4dp"
                 android:paddingEnd="4dp"
-                app:popupTheme="?actionBarPopupTheme" />
+                app:popupTheme="?actionBarPopupTheme">
+
+                <!-- Discreet format badge pill (e.g. TXT, JSON, MD, XML) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/formatBadgeCard"
+                    android:layout_width="wrap_content"
+                    android:layout_height="24dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="4dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="?colorSurfaceContainerHighest"
+                    app:cardCornerRadius="12dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="?colorOutlineVariant"
+                    app:strokeWidth="1dp">
+
+                    <TextView
+                        android:id="@+id/formatBadgeText"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:letterSpacing="0.04"
+                        android:paddingStart="9dp"
+                        android:paddingEnd="9dp"
+                        android:singleLine="true"
+                        android:textColor="?colorOnSurfaceVariant"
+                        android:textSize="11sp" />
+                </com.google.android.material.card.MaterialCardView>
+            </androidx.appcompat.widget.Toolbar>
         </com.google.android.material.card.MaterialCardView>
     </com.masticshell.android.files.ui.CoordinatorAppBarLayout>
 

@@ -617,12 +617,15 @@
     <string name="save_as_error">Erreur lors de l\'enregistrement du fichier</string>
     <string name="save_as_success_format">\"%1$s\" a été enregistré dans \"%2$s\"</string>
     <string name="text_editor_title">Éditeur de texte</string>
+    <string name="text_editor_untitled">Sans titre</string>
+    <string name="text_editor_save_as">Enregistrer sous…</string>
     <string name="text_editor_title_format">%1$s</string>
     <string name="text_editor_title_changed_format">*%1$s</string>
     <string name="text_editor_save_success">Sauvegarder</string>
     <string name="text_editor_reload_message">Êtes-vous sûr de vouloir recharger ? Les modifications non enregistrées apportées à ce document seront perdues.</string>
     <string name="text_editor_encoding">Encodage</string>
     <string name="text_editor_close_message">Êtes-vous sûr de vouloir rejeter les modifications non enregistrées apportées à ce document ?</string>
+    <string name="text_editor_unsaved_changes_message">Ce document contient des modifications non enregistrées. Voulez-vous l\'enregistrer avant de fermer ?</string>
 
     <string name="ftp_server_title">Serveur FTP</string>
     <string name="ftp_server_state_title">Status</string>
@@ -1043,4 +1046,18 @@
     <string name="pick_choose_folder_hint">Ouvrez un dossier pour enregistrer le fichier</string>
     <string name="file_delete_error_generic">Impossible de supprimer certains éléments (détail dans le journal des erreurs)</string>
     <string name="file_job_error_generic">Échec de l’opération : %1$s</string>
+
+    <!-- v1.2.2 : Sous-app Éditeur & interrupteurs dans À propos -->
+    <string name="text_editor_launcher_label">Éditeur</string>
+    <string name="settings_text_editor_title">Éditeur de texte</string>
+    <string name="settings_text_editor_launcher_icon_title">Icône Éditeur dans le lanceur</string>
+    <string name="settings_text_editor_launcher_icon_summary">Afficher un raccourci dédié « Éditeur » sur l’écran d’accueil</string>
+    <string name="text_editor_launcher_open_button">Ouvrir un fichier</string>
+    <string name="text_editor_launcher_new_file">Nouveau fichier</string>
+    <string name="text_editor_launcher_empty">Aucun fichier texte trouvé</string>
+    <string name="text_editor_launcher_search_hint">Filtrer les fichiers texte…</string>
+    <string name="text_editor_launcher_create_failed">Impossible de créer le fichier</string>
+    <string name="about_sub_apps_title">Sous-applications</string>
+    <string name="about_sub_app_pdf_title">PDF</string>
+    <string name="about_sub_app_editor_title">Éditeur</string>
 </resources>

@@ -237,6 +237,12 @@ object Settings {
             R.bool.pref_default_value_pdf_launcher_icon
         )
 
+    val TEXT_EDITOR_LAUNCHER_ICON: SettingLiveData<Boolean> =
+        BooleanSettingLiveData(
+            R.string.pref_key_text_editor_launcher_icon,
+            R.bool.pref_default_value_text_editor_launcher_icon
+        )
+
     val STANDARD_DIRECTORY_ORDER: SettingLiveData<String> =
         StringSettingLiveData(
             R.string.pref_key_standard_directory_order,

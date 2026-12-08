@@ -503,4 +503,36 @@ object PdfViewportMath {
             return if (abs(velocityY) / absVx > SCROLL_CORRECTION_RATIO) 0f else velocityX
         }
     }
+
+    /**
+     * Returns true when an initial touch-down lies inside the system navigation/status edge zone
+     * while immersive fullscreen has hidden system bars, so the canvas declines the gesture and
+     * Android cleanly reveals the system navigation / Home bar without scrolling the PDF.
+     * Guards are capped at 25% of the view dimension so compact split-screen/freeform panes
+     * always keep at least the central 50% interactive.
+     */
+    fun isInSystemBarEdgeGuard(
+        x: Float,
+        y: Float,
+        viewWidth: Int,
+        viewHeight: Int,
+        topGuardPx: Float,
+        bottomGuardPx: Float,
+        leftGuardPx: Float = 0f,
+        rightGuardPx: Float = 0f,
+        systemBarsHidden: Boolean
+    ): Boolean {
+        if (!systemBarsHidden || viewWidth <= 0 || viewHeight <= 0) return false
+        val w = viewWidth.toFloat()
+        val h = viewHeight.toFloat()
+        val effBottom = min(bottomGuardPx, h * 0.25f)
+        val effTop = min(topGuardPx, h * 0.25f)
+        val effLeft = min(leftGuardPx, w * 0.25f)
+        val effRight = min(rightGuardPx, w * 0.25f)
+        if (effBottom > 0f && y >= h - effBottom) return true
+        if (effTop > 0f && y <= effTop) return true
+        if (effLeft > 0f && x <= effLeft) return true
+        if (effRight > 0f && x >= w - effRight) return true
+        return false
+    }
 }

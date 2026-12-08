@@ -240,10 +240,29 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         activeDialog = null
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && ::binding.isInitialized && !isChromeVisible && activeDialog == null) {
+            val controller = WindowInsetsControllerCompat(window, binding.root)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyAmoledViewerBackground()
         updateSystemBarAppearance()
+        if (::binding.isInitialized) {
+            binding.fastScrollerView.refreshThemeColors()
+            if (!isChromeVisible) {
+                val controller = WindowInsetsControllerCompat(window, binding.root)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
     }
 
     private fun isNightModeActive(): Boolean =
@@ -271,22 +290,45 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
 
+    private fun resolveActionBarHeightPx(): Int {
+        val fallback = (64f * resources.displayMetrics.density).roundToInt()
+        val ta = obtainStyledAttributes(intArrayOf(androidx.appcompat.R.attr.actionBarSize))
+        return try {
+            ta.getDimensionPixelSize(0, fallback)
+        } finally {
+            ta.recycle()
+        }
+    }
+
     private fun setupInsets() {
         val density = resources.displayMetrics.density
         val baseTopPad = (8 * density).roundToInt()
         val baseBottomPad = (16 * density).roundToInt()
         val baseTopSidePad = (12 * density).roundToInt()
         val baseFabSidePad = (16 * density).roundToInt()
-        val pillHeight = (56 * density).roundToInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
+            val pillHeight = resolveActionBarHeightPx()
             // Use getInsetsIgnoringVisibility so hiding/showing system bars on tap or scroll
             // NEVER changes document padding or triggers a layout rebuild / page jump!
             val stableBars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
+            val gestureBars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.mandatorySystemGestures() or
+                    WindowInsetsCompat.Type.systemGestures()
+            )
+            val navBars = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.navigationBars()
+            )
             statusBarInsetTop = stableBars.top
             navBarInsetBottom = stableBars.bottom
+            binding.pdfReaderView.setSystemBarEdgeGuards(
+                topPx = maxOf(stableBars.top, gestureBars.top),
+                bottomPx = maxOf(stableBars.bottom, gestureBars.bottom),
+                leftNavPx = navBars.left,
+                rightNavPx = navBars.right
+            )
 
             binding.topBarWrapper.updatePadding(
                 left = stableBars.left + baseTopSidePad,
@@ -695,6 +737,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.zoomPillCard.isVisible = false
         if (isSearchMode) exitSearchMode()
         setSpeedDialOpen(false)
+        setChromeVisible(true)
         dismissResumePill(immediate = true)
         binding.pdfReaderView.release()
         engine?.close()
@@ -927,7 +970,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         if (!binding.zoomPillCard.isVisible || isZoomPillHiding) {
             isZoomPillHiding = false
             binding.zoomPillCard.animate().cancel()
-            val hiddenShift = if (isChromeVisible) 0f else -(56f * resources.displayMetrics.density)
+            val hiddenShift = if (isChromeVisible) 0f else -resolveActionBarHeightPx().toFloat()
             binding.zoomPillCard.translationY = hiddenShift
             if (!binding.zoomPillCard.isVisible) {
                 binding.zoomPillCard.alpha = 0f
@@ -1008,6 +1051,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         val controller = WindowInsetsControllerCompat(window, binding.root)
 
         if (visible) {
+            binding.pdfReaderView.isSystemBarsHidden = false
             controller.show(WindowInsetsCompat.Type.systemBars())
             binding.topBarWrapper.animate()
                 .translationY(0f)
@@ -1034,6 +1078,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             }
         } else {
             if (isSpeedDialOpen) setSpeedDialOpen(false)
+            binding.pdfReaderView.isSystemBarsHidden = true
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
             val topShift = -(binding.topBarWrapper.height.takeIf { it > 0 } ?: 240).toFloat()
             binding.topBarWrapper.animate()
@@ -1045,7 +1092,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 .start()
             if (binding.zoomPillCard.isVisible) {
                 binding.zoomPillCard.animate()
-                    .translationY(-(56f * resources.displayMetrics.density))
+                    .translationY(-resolveActionBarHeightPx().toFloat())
                     .setDuration(200L)
                     .setInterpolator(interp)
                     .start()

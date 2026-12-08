@@ -351,7 +351,8 @@
             android:name="com.masticshell.android.files.viewer.text.TextEditorActivity"
             android:exported="true"
             android:label="@string/text_editor_title"
-            android:theme="@style/Theme.MaterialFiles">
+            android:theme="@style/Theme.MaterialFiles"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter tools:ignore="AppLinkUrlError">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -380,9 +381,33 @@
         </activity>
 
         <activity
+            android:name="com.masticshell.android.files.viewer.text.TextEditorLauncherActivity"
+            android:exported="false"
+            android:icon="@drawable/text_editor_launcher_icon"
+            android:label="@string/text_editor_launcher_label"
+            android:launchMode="singleTask"
+            android:roundIcon="@drawable/text_editor_launcher_icon"
+            android:taskAffinity="com.masticshell.android.files.editor"
+            android:theme="@style/Theme.MaterialFiles" />
+
+        <activity-alias
+            android:name="com.masticshell.android.files.viewer.text.TextEditorLauncherAlias"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/text_editor_launcher_icon"
+            android:label="@string/text_editor_launcher_label"
+            android:roundIcon="@drawable/text_editor_launcher_icon"
+            android:targetActivity="com.masticshell.android.files.viewer.text.TextEditorLauncherActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity
             android:name="com.masticshell.android.files.viewer.pdf.PdfViewerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
-            android:documentLaunchMode="intoExisting"
             android:exported="true"
             android:label="@string/pdf_viewer_title"
             android:process=":pdf_viewer"

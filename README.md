@@ -106,9 +106,9 @@ Maintained by **MasticShell**
         <li><strong>Process-isolated &amp; lazy-loaded</strong> &mdash; Runs in a dedicated <code>:pdf_viewer</code> process. Regular file browsing never starts the PDF engine.</li>
         <li><strong>Zero external PDF dependencies</strong> &mdash; Powered directly by Android's native AOSP <code>PdfRenderer</code> stack, keeping the entire APK around 10.8 MB.</li>
         <li><strong>Three reading modes</strong> &mdash; Continuous vertical, horizontal page-by-page, and double-page (with optional cover page), remembered per document.</li>
-        <li><strong>Crisp zoom &amp; navigation</strong> &mdash; Multi-page HD tile rendering up to 6x, thumbnails sheet, fast scroller, and automatic reading resume pill.</li>
+        <li><strong>Crisp zoom &amp; navigation</strong> &mdash; 0.5x to 25x zoom with spatial HD tile rendering, zero-jump immersive reading, thumbnails sheet, theme-matched fast scroller, and automatic reading resume pill.</li>
         <li><strong>Modern PDF tools (Android 15+)</strong> &mdash; Password-protected PDFs (passwords never stored), text search, text selection, annotations, and anti-phishing link prompts.</li>
-        <li><strong>Optional PDF app icon</strong> &mdash; Disabled by default in Settings; adds a standalone <strong>PDF</strong> launcher shortcut with fast two-pass PDF discovery.</li>
+        <li><strong>Optional sub-app icons (PDF &amp; Editor)</strong> &mdash; Disabled by default; toggle standalone <strong>PDF</strong> and <strong>Editor</strong> launcher shortcuts from Settings or <em>About</em> with fast two-pass file discovery.</li>
       </ul>
     </td>
   </tr>
@@ -132,6 +132,7 @@ Maintained by **MasticShell**
         <li><strong>Archives</strong> &mdash; Browse, extract, and create common compressed formats, including AES-256 encrypted ZIP archives.</li>
         <li><strong>Network &amp; NAS</strong> &mdash; Built-in clients for FTP, SFTP, SMB, and WebDAV, plus an integrated local FTP server.</li>
         <li><strong>Linux-aware architecture</strong> &mdash; Understands symbolic links, file permissions, and SELinux contexts via JNI syscalls and Java NIO2.</li>
+        <li><strong>Built-in text editor</strong> &mdash; Opens blank drafts directly with Save-As on save, displays a discreet format badge (<code>TXT</code>, <code>JSON</code>, <code>MD</code>, <code>XML</code>, etc.) with encoding switcher, and automatically scrolls back to the active cursor while typing.</li>
         <li><strong>Rolling local diagnostics</strong> &mdash; Activity and Error logs in <em>About</em> with configurable retention (6 hours / 6 months by default), one-tap <code>.txt</code> sharing, and automatic reset on updates.</li>
       </ul>
     </td>

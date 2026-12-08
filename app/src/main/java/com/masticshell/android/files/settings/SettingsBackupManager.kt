@@ -253,6 +253,9 @@ object SettingsBackupManager {
             PdfViewerContract.syncConfigSnapshot(context)
             val pdfIconEnabled = prefs.getBoolean("key_pdf_launcher_icon", false)
             PdfViewerContract.setLauncherIconEnabled(context, pdfIconEnabled)
+            val editorIconEnabled = prefs.getBoolean("key_text_editor_launcher_icon", false)
+            com.masticshell.android.files.viewer.text.TextEditorContract
+                .setLauncherIconEnabled(context, editorIconEnabled)
             true
         } catch (_: Exception) {
             false

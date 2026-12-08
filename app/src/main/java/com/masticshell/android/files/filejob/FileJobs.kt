@@ -2322,8 +2322,13 @@ class WriteFileJob(
 ) : FileJob() {
     @Throws(IOException::class)
     override fun run() {
-        val successful = write(file, content)
-        listener?.let { mainExecutor.execute { it(successful) } }
+        var successful = false
+        try {
+            successful = write(file, content)
+        } finally {
+            val result = successful
+            listener?.let { mainExecutor.execute { it(result) } }
+        }
     }
 }
 

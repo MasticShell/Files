@@ -7,6 +7,7 @@ package com.masticshell.android.files.analyzer
 
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -44,6 +45,7 @@ import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.file.iconRes
 import com.masticshell.android.files.filelist.FileListActivity
 import com.masticshell.android.files.logging.AppLogStore
+import com.masticshell.android.files.settings.DefaultAppCategory
 import com.masticshell.android.files.settings.DefaultAppRule
 import com.masticshell.android.files.settings.DefaultAppsStore
 import com.masticshell.android.files.settings.Settings
@@ -56,7 +58,11 @@ import com.masticshell.android.files.util.getColorByAttr
 import com.masticshell.android.files.util.showToast
 import com.masticshell.android.files.util.startActivitySafe
 import com.masticshell.android.files.util.valueCompat
+import com.masticshell.android.files.viewer.image.ImageViewerActivity
 import com.masticshell.android.files.viewer.pdf.PdfViewerContract
+import com.masticshell.android.files.viewer.text.TextEditorActivity
+import com.masticshell.android.files.viewer.text.TextEditorContract
+import com.masticshell.android.files.viewer.text.TextFileFormatHelper
 import java8.nio.file.Paths
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -362,16 +368,54 @@ class StorageAnalyzerFragment : Fragment() {
             startActivitySafe(intent)
             return
         }
+        val category = DefaultAppCategory.fromMimeAndExt(mimeType, item.extension)
+        val isTextLike = category == DefaultAppCategory.TEXT ||
+            TextFileFormatHelper.isEditableTextFileName(item.name)
         val intent = path.fileProviderUri.createViewIntent(mimeType)
             .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             .apply {
                 if (mimeType != MimeType.PDF) {
                     extraPath = path
                 }
-                if (rule is DefaultAppRule.ExternalApp &&
-                    DefaultAppsStore.isComponentInstalled(ctx, rule)
-                ) {
-                    component = ComponentName(rule.packageName, rule.activityName)
+                if (isTextLike) {
+                    putExtra(TextEditorContract.EXTRA_RETURN_TO_FILES, true)
+                }
+                when (rule) {
+                    DefaultAppRule.BuiltIn -> {
+                        when (category) {
+                            DefaultAppCategory.IMAGES ->
+                                setClass(ctx, ImageViewerActivity::class.java)
+                            DefaultAppCategory.TEXT ->
+                                setClass(ctx, TextEditorActivity::class.java)
+                            else -> if (isTextLike) {
+                                setClass(ctx, TextEditorActivity::class.java)
+                            }
+                        }
+                    }
+                    DefaultAppRule.Default -> {
+                        if (isTextLike) {
+                            val resolved = try {
+                                @Suppress("DEPRECATION")
+                                ctx.packageManager.resolveActivity(
+                                    this,
+                                    PackageManager.MATCH_DEFAULT_ONLY
+                                )?.activityInfo
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (resolved?.packageName == ctx.packageName &&
+                                resolved.name == TextEditorActivity::class.java.name
+                            ) {
+                                setClass(ctx, TextEditorActivity::class.java)
+                            }
+                        }
+                    }
+                    is DefaultAppRule.ExternalApp -> {
+                        if (DefaultAppsStore.isComponentInstalled(ctx, rule)) {
+                            component = ComponentName(rule.packageName, rule.activityName)
+                        }
+                    }
+                    else -> {}
                 }
             }
             .let { if (rule == DefaultAppRule.AlwaysAsk) it.withChooser() else it }

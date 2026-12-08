@@ -33,24 +33,37 @@ import com.masticshell.android.files.util.isReady
 import com.masticshell.android.files.util.toError
 import com.masticshell.android.files.util.toLoading
 import java.io.IOException
+import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 
-class TextEditorViewModel(file: Path) : ViewModel() {
-    private val _file = MutableStateFlow(file)
+class TextEditorViewModel(initialFile: Path?) : ViewModel() {
+    private class BytesPayload(
+        val bytes: ByteArray,
+        val predecodedText: String? = null,
+        val predecodedEncoding: Charset? = null
+    )
+
+    private val _file = MutableStateFlow(initialFile)
     val file = _file.asStateFlow()
 
-    private val _bytesState = MutableStateFlow<DataState<ByteArray>>(DataState.Loading())
+    private val _bytesState = MutableStateFlow<DataState<BytesPayload>>(
+        if (initialFile == null) {
+            DataState.Success(BytesPayload(ByteArray(0), "", StandardCharsets.UTF_8))
+        } else {
+            DataState.Loading()
+        }
+    )
+
+    var pendingCloseAfterSave: Boolean = false
 
     private var loadJob: Job? = null
     private var reloadJob: Job? = null
 
     init {
-        viewModelScope.launch {
-            _file.collectLatest {
-                loadJob?.cancel()?.also { loadJob = null }
-                reloadJob?.cancel()?.also { reloadJob = null }
+        if (initialFile != null) {
+            viewModelScope.launch {
                 loadJob = launch {
-                    mapFileToBytesState(it)
+                    mapFileToBytesState(initialFile)
                     if (isActive) {
                         loadJob = null
                     }
@@ -60,11 +73,12 @@ class TextEditorViewModel(file: Path) : ViewModel() {
     }
 
     fun reload() {
+        val currentFile = _file.value ?: return
         viewModelScope.launch {
             loadJob?.cancel()?.also { loadJob = null }
             reloadJob?.cancel()?.also { reloadJob = null }
             reloadJob = launch {
-                mapFileToBytesState(_file.value)
+                mapFileToBytesState(currentFile)
                 if (isActive) {
                     reloadJob = null
                 }
@@ -83,7 +97,7 @@ class TextEditorViewModel(file: Path) : ViewModel() {
                 file.readAllBytes()
             }
             currentCoroutineContext().ensureActive()
-            _bytesState.value = DataState.Success(bytes)
+            _bytesState.value = DataState.Success(BytesPayload(bytes))
         } catch (e: CancellationException) {
             e.printStackTrace()
         } catch (e: Exception) {
@@ -93,7 +107,9 @@ class TextEditorViewModel(file: Path) : ViewModel() {
 
     val encoding = MutableStateFlow(StandardCharsets.UTF_8)
 
-    private val _textState = MutableStateFlow<DataState<String>>(DataState.Loading())
+    private val _textState = MutableStateFlow<DataState<String>>(
+        if (initialFile == null) DataState.Success("") else DataState.Loading()
+    )
     val textState = _textState.asStateFlow()
 
     init {
@@ -103,17 +119,24 @@ class TextEditorViewModel(file: Path) : ViewModel() {
                     when (bytesState) {
                         is DataState.Loading -> _textState.value = _textState.value.toLoading()
                         is DataState.Success -> {
-                            _textState.value = _textState.value.toLoading()
-                            try {
-                                val text = withContext(Dispatchers.Default) {
-                                    String(bytesState.data, encoding)
+                            val payload = bytesState.data
+                            if (payload.predecodedText != null &&
+                                payload.predecodedEncoding == encoding
+                            ) {
+                                _textState.value = DataState.Success(payload.predecodedText)
+                            } else {
+                                _textState.value = _textState.value.toLoading()
+                                try {
+                                    val text = withContext(Dispatchers.Default) {
+                                        String(payload.bytes, encoding)
+                                    }
+                                    currentCoroutineContext().ensureActive()
+                                    _textState.value = DataState.Success(text)
+                                } catch (e: CancellationException) {
+                                    e.printStackTrace()
+                                } catch (e: Exception) {
+                                    _textState.value = _textState.value.toError(e)
                                 }
-                                currentCoroutineContext().ensureActive()
-                                _textState.value = DataState.Success(text)
-                            } catch (e: CancellationException) {
-                                e.printStackTrace()
-                            } catch (e: Exception) {
-                                _textState.value = _textState.value.toError(e)
                             }
                         }
                         is DataState.Error ->
@@ -131,17 +154,23 @@ class TextEditorViewModel(file: Path) : ViewModel() {
 
     fun writeFile(path: Path, text: String, context: Context) {
         viewModelScope.launch {
-            check(_writeFileState.value.isReady)
+            if (!_writeFileState.value.isReady) {
+                return@launch
+            }
             val argument = path to text
+            val usedEncoding = encoding.value
             _writeFileState.value = ActionState.Running(argument)
             val bytes = withContext(Dispatchers.Default) {
-                text.toByteArray(encoding.value)
+                text.toByteArray(usedEncoding)
             }
             FileJobService.write(path, bytes, context) { successful ->
                 if (successful) {
                     loadJob?.cancel()?.also { loadJob = null }
                     reloadJob?.cancel()?.also { reloadJob = null }
-                    _bytesState.value = DataState.Success(bytes)
+                    _file.value = path
+                    _bytesState.value = DataState.Success(
+                        BytesPayload(bytes, text, usedEncoding)
+                    )
                 }
                 _writeFileState.value = if (successful) {
                     ActionState.Success(argument, Unit)

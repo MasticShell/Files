@@ -46,8 +46,7 @@ object PdfViewerContract {
             .setDataAndType(uri, "application/pdf")
             .addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    Intent.FLAG_ACTIVITY_NEW_DOCUMENT
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
             .apply {
                 if (!displayName.isNullOrBlank()) putExtra(EXTRA_DISPLAY_NAME, displayName)

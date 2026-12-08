@@ -41,6 +41,7 @@ import com.masticshell.android.files.theme.night.NightModeHelper
 import com.masticshell.android.files.ui.PreferenceFragmentCompat
 import com.masticshell.android.files.util.valueCompat
 import com.masticshell.android.files.viewer.pdf.PdfViewerContract
+import com.masticshell.android.files.viewer.text.TextEditorContract
 
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     private lateinit var localePreference: LocalePreference
@@ -48,6 +49,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     private lateinit var dynamicColorPreference: SwitchPreferenceCompat
     private var storageAnalyzerPreference: Preference? = null
     private var pdfLauncherIconPreference: SwitchPreferenceCompat? = null
+    private var textEditorLauncherIconPreference: SwitchPreferenceCompat? = null
     private var pendingExportPassword: String? = null
 
     private val exportBackupWithFilesLauncher = registerForActivityResult(
@@ -197,6 +199,18 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             }
         }
 
+        textEditorLauncherIconPreference = preferenceScreen.findPreference<SwitchPreferenceCompat>(
+            getString(R.string.pref_key_text_editor_launcher_icon)
+        )?.apply {
+            val actual = TextEditorContract.isLauncherIconEnabled(requireContext())
+            isChecked = actual
+            setOnPreferenceChangeListener { _, newValue ->
+                val enabled = newValue as? Boolean ?: false
+                TextEditorContract.setLauncherIconEnabled(requireContext(), enabled)
+                true
+            }
+        }
+
         preferenceScreen.findPreference<Preference>(
             getString(R.string.pref_key_backup_export)
         )?.setOnPreferenceClickListener {
@@ -295,6 +309,8 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         updateStorageAnalyzerSummary()
         pdfLauncherIconPreference?.isChecked =
             PdfViewerContract.isLauncherIconEnabled(requireContext())
+        textEditorLauncherIconPreference?.isChecked =
+            TextEditorContract.isLauncherIconEnabled(requireContext())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // Refresh locale preference summary because we aren't notified for an external change
             // between system default and the locale that's the current system default.

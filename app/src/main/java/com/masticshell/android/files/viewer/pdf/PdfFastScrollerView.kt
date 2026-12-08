@@ -7,6 +7,7 @@ package com.masticshell.android.files.viewer.pdf
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
@@ -18,6 +19,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.animation.DecelerateInterpolator
 import androidx.core.view.ViewCompat
 import kotlin.math.abs
 import kotlin.math.max
@@ -25,7 +27,9 @@ import kotlin.math.roundToInt
 
 /**
  * Hardware-accelerated Google Drive style Material 3 right-edge fast scroller with:
- * - Zero software layer allocation (eliminates 10-18 MB per-frame software rasterization)
+ * - Immediate appearance on the very first scroll frame (never cancelled by rapid 120Hz updates)
+ * - Exact Material 3 pill styling matching the bottom resume-page pill across Light, Dark, AMOLED,
+ *   and Dynamic Color themes (?colorSurfaceContainerHighest, ?colorOutlineVariant, ?colorPrimary)
  * - Relative grab offset (never jumps when touching thumb edge)
  * - Android 10+ system gesture exclusion rects around the visible thumb (no accidental Back swipe)
  * - Attached clickable page badge pill ("3 / 24")
@@ -52,9 +56,11 @@ class PdfFastScrollerView @JvmOverloads constructor(
     private val badgeHeight = 32f * density
     private val badgePadH = 12f * density
     private val badgeGap = 8f * density
+    private val borderWidth = 1f * density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val showInterpolator = DecelerateInterpolator()
 
-    private var trackTopInset = 84f * density
+    private var trackTopInset = 92f * density
     private var trackBottomInset = 96f * density
     private var trackEndInset = 0f
 
@@ -63,6 +69,7 @@ class PdfFastScrollerView @JvmOverloads constructor(
     private var totalPages = 1
     private var isDragging = false
     private var isDownOnBadge = false
+    private var isShowing = false
     private var isHiding = false
     private var downX = 0f
     private var downY = 0f
@@ -84,17 +91,19 @@ class PdfFastScrollerView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = resolveAttrColor(com.google.android.material.R.attr.colorSecondaryContainer, 0xFFC2E7FF.toInt())
+        style = Paint.Style.FILL
+    }
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = borderWidth
     }
     private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer, 0xFF001D35.toInt())
-        alpha = 180
+        style = Paint.Style.FILL
     }
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = resolveAttrColor(com.google.android.material.R.attr.colorSecondaryContainer, 0xFFC2E7FF.toInt())
+        style = Paint.Style.FILL
     }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = resolveAttrColor(com.google.android.material.R.attr.colorOnSecondaryContainer, 0xFF001D35.toInt())
         textSize = 12.5f * spScale
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlign = Paint.Align.CENTER
@@ -102,14 +111,16 @@ class PdfFastScrollerView @JvmOverloads constructor(
 
     private val hideRunnable = Runnable {
         if (!isDragging) {
+            isShowing = false
             isHiding = true
+            animate().cancel()
             animate()
                 .alpha(0f)
                 .translationX(12f * density)
-                .setDuration(220L)
+                .setDuration(180L)
                 .withEndAction {
                     isHiding = false
-                    if (!isDragging && alpha <= 0.01f) {
+                    if (!isDragging && !isShowing && alpha <= 0.01f) {
                         visibility = INVISIBLE
                         updateSystemGestureExclusion()
                     }
@@ -121,6 +132,40 @@ class PdfFastScrollerView @JvmOverloads constructor(
     init {
         alpha = 0f
         visibility = INVISIBLE
+        refreshThemeColors()
+    }
+
+    /**
+     * Applies the exact same Material 3 surface/outline/accent color tokens as the bottom
+     * resume-reading timer pill so the scroller stays crisp and cohesive in Light, Dark, AMOLED,
+     * and Material You themes.
+     */
+    fun refreshThemeColors() {
+        val isNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val pillFill = resolveAttrColor(
+            com.google.android.material.R.attr.colorSurfaceContainerHighest,
+            if (isNight) 0xFF333945.toInt() else 0xFFE6ECF5.toInt()
+        )
+        val strokeColor = resolveAttrColor(
+            com.google.android.material.R.attr.colorOutlineVariant,
+            if (isNight) 0xFF494F5C.toInt() else 0xFFC4C7C5.toInt()
+        )
+        val labelColor = resolveAttrColor(
+            android.R.attr.textColorPrimary,
+            if (isNight) 0xFFE8EAED.toInt() else 0xFF1F1F1F.toInt()
+        )
+        val gripColor = resolveAttrColor(
+            androidx.appcompat.R.attr.colorPrimary,
+            if (isNight) 0xFFA8C7FA.toInt() else 0xFF0B57D0.toInt()
+        )
+
+        handlePaint.color = pillFill
+        badgePaint.color = pillFill
+        borderPaint.color = strokeColor
+        textPaint.color = labelColor
+        gripPaint.color = gripColor
+        invalidate()
     }
 
     fun setTrackInsets(topPx: Int, bottomPx: Int, endPx: Int = 0) {
@@ -154,22 +199,28 @@ class PdfFastScrollerView @JvmOverloads constructor(
     fun showTemporarily() {
         if (totalPages <= 1) return
         removeCallbacks(hideRunnable)
-        // Avoid cancelling & restarting ViewPropertyAnimator at 120Hz when already visible.
-        if (visibility == VISIBLE && alpha >= 0.99f && !isHiding) {
+        // Never cancel an already-running fade-in or steady visible state on 120Hz scroll frames!
+        if (visibility == VISIBLE && (isShowing || alpha >= 0.99f) && !isHiding) {
             scheduleHide()
             return
         }
         isHiding = false
+        isShowing = true
         animate().cancel()
         if (visibility != VISIBLE) {
             visibility = VISIBLE
-            translationX = 8f * density
+            alpha = 0.25f
+            translationX = 4f * density
             updateSystemGestureExclusion()
         }
         animate()
             .alpha(1f)
             .translationX(0f)
-            .setDuration(150L)
+            .setDuration(90L)
+            .setInterpolator(showInterpolator)
+            .withEndAction {
+                isShowing = false
+            }
             .start()
         scheduleHide()
     }
@@ -177,7 +228,7 @@ class PdfFastScrollerView @JvmOverloads constructor(
     private fun scheduleHide() {
         removeCallbacks(hideRunnable)
         if (!isDragging) {
-            postDelayed(hideRunnable, 1600L)
+            postDelayed(hideRunnable, 900L)
         }
     }
 
@@ -232,9 +283,10 @@ class PdfFastScrollerView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         if (totalPages <= 1 || width == 0 || height == 0) return
 
-        // Hardware-accelerated soft drop shadows (zero software layer allocation).
+        // Hardware-accelerated soft drop shadows + subtle rim (zero software layer allocation).
         drawSoftShadow(canvas, handleRect, handleRadius)
         canvas.drawRoundRect(handleRect, handleRadius, handleRadius, handlePaint)
+        canvas.drawRoundRect(handleRect, handleRadius, handleRadius, borderPaint)
 
         val gripCx = (width - trackEndInset) - handleWidth * 0.48f
         val gripCy = handleRect.centerY()
@@ -252,6 +304,7 @@ class PdfFastScrollerView @JvmOverloads constructor(
         val badgeRadius = badgeHeight * 0.5f
         drawSoftShadow(canvas, badgeRect, badgeRadius)
         canvas.drawRoundRect(badgeRect, badgeRadius, badgeRadius, badgePaint)
+        canvas.drawRoundRect(badgeRect, badgeRadius, badgeRadius, borderPaint)
         val label = "$currentPage / $totalPages"
         val baseline = badgeRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f
         canvas.drawText(label, badgeRect.centerX(), baseline, textPaint)
@@ -293,6 +346,7 @@ class PdfFastScrollerView @JvmOverloads constructor(
                 downX = x
                 downY = y
                 removeCallbacks(hideRunnable)
+                isShowing = false
                 isHiding = false
                 animate().cancel()
                 alpha = 1f

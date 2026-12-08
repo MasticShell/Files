@@ -423,4 +423,25 @@ class PdfViewportMathTest {
         assertEquals(750, PdfViewportMath.computeStreamingPermille((tenGb * 3L) / 4L, tenGb))
         assertEquals(-1, PdfViewportMath.computeStreamingPermille(500_000L, -1L))
     }
+
+    @Test
+    fun isInSystemBarEdgeGuard_blocksBottomAndTopEdgesOnlyWhenBarsHidden() {
+        val w = 1080
+        val h = 2400
+        // Hidden system bars: bottom 120px and top 84px edge swipes belong to Android system bars
+        assertTrue(PdfViewportMath.isInSystemBarEdgeGuard(540f, 2360f, w, h, 84f, 120f, systemBarsHidden = true))
+        assertTrue(PdfViewportMath.isInSystemBarEdgeGuard(540f, 2280f, w, h, 84f, 120f, systemBarsHidden = true))
+        assertTrue(PdfViewportMath.isInSystemBarEdgeGuard(540f, 40f, w, h, 84f, 120f, systemBarsHidden = true))
+        // Interior viewport remains fully scrollable
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(540f, 1200f, w, h, 84f, 120f, systemBarsHidden = true))
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(540f, 2279f, w, h, 84f, 120f, systemBarsHidden = true))
+        // Landscape 3-button side nav bar guard
+        assertTrue(PdfViewportMath.isInSystemBarEdgeGuard(2360f, 540f, 2400, 1080, 84f, 0f, rightGuardPx = 120f, systemBarsHidden = true))
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(1200f, 540f, 2400, 1080, 84f, 0f, rightGuardPx = 120f, systemBarsHidden = true))
+        // Compact split-screen pane: center tap NEVER locked out even if raw guards exceed height
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(200f, 100f, 400, 200, 150f, 150f, systemBarsHidden = true))
+        // When UI chrome & system bars are visible, canvas never blocks normal touches
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(540f, 2360f, w, h, 84f, 120f, systemBarsHidden = false))
+        assertFalse(PdfViewportMath.isInSystemBarEdgeGuard(540f, 40f, w, h, 84f, 120f, systemBarsHidden = false))
+    }
 }

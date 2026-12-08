@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Document sheet centered inside adaptive icon safe zone -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,28 C33.79,28 32,29.79 32,32 L32,76 C32,78.21 33.79,80 36,80 L72,80 C74.21,80 76,78.21 76,76 L76,42 L62,28 Z" />
+    <!-- Folded top-right corner -->
+    <path
+        android:fillColor="#FFB2DFDB"
+        android:pathData="M62,28 L62,38 C62,40.21 63.79,42 66,42 L76,42 Z" />
+    <!-- Teal text lines -->
+    <path
+        android:fillColor="#FF4DB6AC"
+        android:pathData="M40,46 h18 v3.5 h-18 z" />
+    <path
+        android:fillColor="#FF4DB6AC"
+        android:pathData="M40,53.5 h26 v3.5 h-26 z" />
+    <path
+        android:fillColor="#FF4DB6AC"
+        android:pathData="M40,61 h20 v3.5 h-20 z" />
+    <path
+        android:fillColor="#FF00695C"
+        android:pathData="M40,68.5 h14 v3.5 h-14 z" />
+    <!-- Crisp angled edit pencil badge on bottom-right -->
+    <path
+        android:fillColor="#FF00695C"
+        android:pathData="M60.2,69.8 L70.6,59.4 L74.6,63.4 L64.2,73.8 L58.8,75.2 Z" />
+    <path
+        android:fillColor="#FF004D40"
+        android:pathData="M72.0,58.0 C72.8,57.2 74.1,57.2 74.9,58.0 L76.0,59.1 C76.8,59.9 76.8,61.2 76.0,62.0 L74.6,63.4 L70.6,59.4 Z" />
+</vector>

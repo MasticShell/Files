@@ -91,7 +91,7 @@
             android:text="@string/pdf_viewer_action_open_with" />
     </LinearLayout>
 
-    <!-- Floating pill top bar container (identical style to Files app) -->
+    <!-- Floating pill top bar container (exact File Explorer form factor) -->
     <FrameLayout
         android:id="@+id/topBarWrapper"
         android:layout_width="match_parent"
@@ -102,19 +102,18 @@
         android:paddingStart="12dp"
         android:paddingEnd="12dp"
         android:paddingTop="8dp"
-        android:paddingBottom="6dp">
+        android:paddingBottom="4dp">
 
         <!-- Normal floating pill: Back + Title/Subtitle + Share + Overflow (external actions) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/titlePillCard"
             style="@style/Widget.MaterialFiles.FloatingPillBarCard"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
-            app:cardElevation="3dp">
+            android:layout_height="wrap_content">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="?actionBarSize"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="4dp"
@@ -146,7 +145,7 @@
                         android:letterSpacing="-0.01"
                         android:singleLine="true"
                         android:textColor="?android:textColorPrimary"
-                        android:textSize="16sp" />
+                        android:textSize="17sp" />
 
                     <TextView
                         android:id="@+id/subtitleText"
@@ -155,7 +154,7 @@
                         android:ellipsize="end"
                         android:singleLine="true"
                         android:textColor="?colorOnSurfaceVariant"
-                        android:textSize="11.5sp"
+                        android:textSize="12sp"
                         android:visibility="gone" />
                 </LinearLayout>
 
@@ -184,14 +183,13 @@
             android:id="@+id/searchPillCard"
             style="@style/Widget.MaterialFiles.FloatingPillBarCard"
             android:layout_width="match_parent"
-            android:layout_height="56dp"
+            android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardBackgroundColor="?colorSurfaceContainerHighest"
-            app:cardElevation="4dp">
+            app:cardBackgroundColor="?colorSurfaceContainerHighest">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="?actionBarSize"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="4dp"

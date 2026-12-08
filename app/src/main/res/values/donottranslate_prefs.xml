@@ -111,6 +111,8 @@
     <string name="pref_key_storage_analyzer">key_storage_analyzer</string>
     <string name="pref_key_pdf_launcher_icon">key_pdf_launcher_icon</string>
     <bool name="pref_default_value_pdf_launcher_icon">false</bool>
+    <string name="pref_key_text_editor_launcher_icon">key_text_editor_launcher_icon</string>
+    <bool name="pref_default_value_text_editor_launcher_icon">false</bool>
     <string name="pref_key_default_apps">key_default_apps</string>
     <string name="pref_key_backup_export">key_backup_export</string>
     <string name="pref_key_backup_import">key_backup_import</string>

@@ -26,7 +26,7 @@
             android:layout_marginStart="12dp"
             android:layout_marginTop="8dp"
             android:layout_marginEnd="12dp"
-            android:layout_marginBottom="6dp">
+            android:layout_marginBottom="4dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -34,7 +34,7 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="12dp"
-                android:paddingEnd="8dp">
+                android:paddingEnd="4dp">
 
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="32dp"
@@ -60,9 +60,10 @@
                     android:layout_marginStart="12dp"
                     android:layout_weight="1"
                     android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="-0.01"
                     android:text="@string/pdf_launcher_label"
                     android:textColor="?android:textColorPrimary"
-                    android:textSize="18sp" />
+                    android:textSize="17sp" />
 
                 <EditText
                     android:id="@+id/searchInput"
@@ -82,12 +83,13 @@
 
                 <ImageButton
                     android:id="@+id/searchButton"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:background="?selectableItemBackgroundBorderless"
                     android:contentDescription="@string/search"
-                    android:padding="8dp"
-                    android:src="@drawable/search_icon_control_normal_24dp" />
+                    android:padding="12dp"
+                    android:src="@drawable/search_icon_control_normal_24dp"
+                    app:tint="?android:textColorPrimary" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

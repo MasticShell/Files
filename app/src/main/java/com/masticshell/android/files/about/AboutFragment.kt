@@ -10,22 +10,31 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CompoundButton
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.AboutFragmentBinding
 import com.masticshell.android.files.logging.AppLogStore
 import com.masticshell.android.files.logging.LogKind
+import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.ui.LicensesDialogFragment
 import com.masticshell.android.files.util.createViewIntent
+import com.masticshell.android.files.util.isMaterial3Theme
 import com.masticshell.android.files.util.startActivitySafe
+import com.masticshell.android.files.viewer.pdf.PdfViewerContract
+import com.masticshell.android.files.viewer.text.TextEditorContract
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class AboutFragment : Fragment() {
     private lateinit var binding: AboutFragmentBinding
+    private lateinit var pdfSubAppSwitch: CompoundButton
+    private lateinit var editorSubAppSwitch: CompoundButton
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -47,6 +56,7 @@ class AboutFragment : Fragment() {
         binding.authorGitHubLayout.setOnClickListener {
             startActivitySafe(AUTHOR_GITHUB_URI.createViewIntent())
         }
+        setupSubAppSwitches()
         binding.activityLogLayout.setOnClickListener {
             startActivitySafe(LogViewerActivity.createIntent(requireContext(), LogKind.ACTIVITY))
         }
@@ -64,6 +74,12 @@ class AboutFragment : Fragment() {
     override fun onResume() {
         super.onResume()
         val ctx = requireContext().applicationContext
+        if (this::pdfSubAppSwitch.isInitialized) {
+            pdfSubAppSwitch.isChecked = PdfViewerContract.isLauncherIconEnabled(ctx)
+        }
+        if (this::editorSubAppSwitch.isInitialized) {
+            editorSubAppSwitch.isChecked = TextEditorContract.isLauncherIconEnabled(ctx)
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             val stats = withContext(Dispatchers.IO) {
                 Quad(
@@ -99,6 +115,41 @@ class AboutFragment : Fragment() {
                 val c = resources.getQuantityString(R.plurals.about_log_count_format, stats.errCount, stats.errCount)
                 "$c • $errBaseSummary"
             }
+        }
+    }
+
+    private fun setupSubAppSwitches() {
+        val ctx = requireContext()
+        fun createSwitch(): CompoundButton = (
+            if (ctx.isMaterial3Theme) MaterialSwitch(ctx) else SwitchCompat(ctx)
+        ).apply {
+            background = null
+            isClickable = false
+            isFocusable = false
+        }
+
+        pdfSubAppSwitch = createSwitch().also {
+            binding.pdfSubAppSwitchContainer.removeAllViews()
+            binding.pdfSubAppSwitchContainer.addView(it)
+            it.isChecked = PdfViewerContract.isLauncherIconEnabled(ctx)
+        }
+        binding.pdfSubAppLayout.setOnClickListener {
+            val enabled = !pdfSubAppSwitch.isChecked
+            pdfSubAppSwitch.isChecked = enabled
+            PdfViewerContract.setLauncherIconEnabled(ctx, enabled)
+            Settings.PDF_LAUNCHER_ICON.putValue(enabled)
+        }
+
+        editorSubAppSwitch = createSwitch().also {
+            binding.editorSubAppSwitchContainer.removeAllViews()
+            binding.editorSubAppSwitchContainer.addView(it)
+            it.isChecked = TextEditorContract.isLauncherIconEnabled(ctx)
+        }
+        binding.editorSubAppLayout.setOnClickListener {
+            val enabled = !editorSubAppSwitch.isChecked
+            editorSubAppSwitch.isChecked = enabled
+            TextEditorContract.setLauncherIconEnabled(ctx, enabled)
+            Settings.TEXT_EDITOR_LAUNCHER_ICON.putValue(enabled)
         }
     }
 

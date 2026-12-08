@@ -76,8 +76,27 @@ class PdfReaderView @JvmOverloads constructor(
 
     var listener: Listener? = null
     var hapticEnabled: Boolean = true
+    var isSystemBarsHidden: Boolean = false
+        set(value) {
+            field = value
+            if (!value) {
+                ignoringSystemEdgeGesture = false
+            }
+        }
 
     private val density = resources.displayMetrics.density
+    private var topSystemEdgeGuardPx: Float = 28f * density
+    private var bottomSystemEdgeGuardPx: Float = 40f * density
+    private var leftSystemEdgeGuardPx: Float = 0f
+    private var rightSystemEdgeGuardPx: Float = 0f
+    private var ignoringSystemEdgeGesture: Boolean = false
+
+    fun setSystemBarEdgeGuards(topPx: Int, bottomPx: Int, leftNavPx: Int = 0, rightNavPx: Int = 0) {
+        topSystemEdgeGuardPx = max(topPx.toFloat(), 28f * density)
+        bottomSystemEdgeGuardPx = max(bottomPx.toFloat(), 40f * density)
+        leftSystemEdgeGuardPx = if (leftNavPx > 0) max(leftNavPx.toFloat(), 36f * density) else 0f
+        rightSystemEdgeGuardPx = if (rightNavPx > 0) max(rightNavPx.toFloat(), 36f * density) else 0f
+    }
     private val pageCornerRadius = 6f * density
     private val pageGapVertical = 8f * density
     private val pageMarginH = 10f * density
@@ -811,6 +830,11 @@ class PdfReaderView @JvmOverloads constructor(
         failedPageRetries.clear()
         lastVisiblePages = emptySet()
         renderRetryScheduled = false
+        textSelection = null
+        draggingHandle = DragHandle.NONE
+        selectionAnchorPoint = null
+        activeSelectionPointerId = MotionEvent.INVALID_POINTER_ID
+        ignoringSystemEdgeGesture = false
         engine = null
         scope = null
     }
@@ -1356,8 +1380,46 @@ class PdfReaderView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        // Intercept draggable text selection handles first with fixed anchor + conflated updates.
+        // When system bars are hidden in immersive mode, decline touches starting in the bottom or
+        // top system-bar edge zone so swiping up from the bottom pulls up Android's Home/nav UI
+        // without scrolling the PDF underneath.
         val sel = textSelection
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val hitsSelectionHandle = sel != null &&
+                    hitTestSelectionHandle(sel, event.x, event.y) != DragHandle.NONE
+                if (!hitsSelectionHandle &&
+                    PdfViewportMath.isInSystemBarEdgeGuard(
+                        x = event.x,
+                        y = event.y,
+                        viewWidth = width,
+                        viewHeight = height,
+                        topGuardPx = topSystemEdgeGuardPx,
+                        bottomGuardPx = bottomSystemEdgeGuardPx,
+                        leftGuardPx = leftSystemEdgeGuardPx,
+                        rightGuardPx = rightSystemEdgeGuardPx,
+                        systemBarsHidden = isSystemBarsHidden
+                    )
+                ) {
+                    ignoringSystemEdgeGesture = true
+                    return false
+                }
+                ignoringSystemEdgeGesture = false
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (ignoringSystemEdgeGesture) {
+                    ignoringSystemEdgeGesture = false
+                    return false
+                }
+            }
+            else -> {
+                if (ignoringSystemEdgeGesture) {
+                    return false
+                }
+            }
+        }
+
+        // Intercept draggable text selection handles first with fixed anchor + conflated updates.
         if (sel != null) {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {

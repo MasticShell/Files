@@ -29,9 +29,11 @@ class TextEditorActivity : AppActivity() {
     }
 
     override fun onSupportNavigateUp(): Boolean {
-        if (fragment.onSupportNavigateUp()) {
+        if (this::fragment.isInitialized) {
+            fragment.handleNavigateBack()
             return true
         }
-        return super.onSupportNavigateUp()
+        finish()
+        return true
     }
 }
