@@ -1,0 +1,3 @@
+- Google Drive-grade PDF interactions: zero-jump immersive bars, 0.5x to 25x zoom, and spatial 800x800 HD tiling
+- Simultaneous two-finger pinch + pan, one-finger quick-scale, double-tap toggle, and vertical scroll straightening
+- Multi-gigabyte PDF resilience with idle background page measurement and 64-bit streaming progress

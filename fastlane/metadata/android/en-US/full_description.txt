@@ -1,14 +1,27 @@
-A 100% FOSS Material Design 3 file manager maintained by MasticShell (fork of Material Files).
+A 100% FOSS Material Design 3 file manager, isolated PDF reader, and text editor for Android, maintained by MasticShell (fork of Material Files by Hai Zhang).
 
-Features:
-- 100% FOSS & private: Lightweight, clean, and free of analytics or crash-reporting trackers.
-- Material Design 3 & Material You: Dynamic wallpaper colors on Android 12+, custom accent colors, and pure black AMOLED night mode.
-- Localized: App name and UI translated across 34 languages.
-- Breadcrumbs: Navigate in the filesystem with ease.
-- Root & Shizuku support: View and manage files with elevated access.
-- Archive support: View, extract and create common compressed files (with AES-256 ZIP encryption).
-- NAS support: View and manage files on FTP, SFTP, SMB and WebDAV servers, plus built-in FTP server.
-- Linux-aware: Knows symbolic links, file permissions and SELinux context.
-- Robust: Uses Linux system calls under the hood, not an ls parser.
+Privacy by Design:
+- 100% free and open source: no analytics, no crash trackers, no ads telemetry.
+- Local-only rolling activity and error logs in About with configurable retention and automatic reset on updates.
 
-https://github.com/MasticShell/Files
+Everyday File Management:
+- Home dashboard with recent files, Favorites and Trash shortcuts, drag-reorderable standard folders, bookmarks, and storage cards.
+- Instant local Trash & Undo with zero-copy removal, 3-second floating Undo pill, and configurable retention.
+- Favorites and multi-tab browsing (up to 10 tabs, automatic on large screens and optional on phones).
+- Fast hybrid two-pass search sorted newest first, plus circular Storage Analyzer with top 50 large files.
+- Live transfer monitor with Pause / Resume and Cancel controls.
+
+Built-in Isolated PDF Viewer:
+- Runs in a dedicated :pdf_viewer process and never loads during normal file browsing.
+- Powered natively by Android PdfRenderer with zero external PDF binaries or libraries.
+- Continuous vertical, horizontal page-by-page, and double-page modes, 0.5x to 25x tiled HD zoom, zero-jump immersive UI, thumbnails, in-document search, text selection, password support, and an optional standalone PDF app icon.
+
+Built-in Text Editor:
+- Opens blank drafts directly and prompts Save as only when saving.
+- Discreet format badge (TXT, JSON, MD, XML, etc.), encoding switcher, automatic scroll to the active editing cursor, and an optional standalone Editor app icon.
+
+Design & Power-User Core:
+- Material Design 3 & Material You dynamic wallpaper colors, 20 accent palettes, enhanced pure black AMOLED night mode, and classic Material Design 2 fallback.
+- Breadcrumbs navigation, built-in picker, Root and Shizuku support, archive management with AES-256 ZIP encryption, FTP/SFTP/SMB/WebDAV clients, built-in FTP server, USB/SD and Android TV support, per-category/extension default apps, and encrypted JSON backup/restore.
+
+Source code: https://github.com/MasticShell/Files

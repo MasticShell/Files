@@ -1,0 +1,4 @@
+- Ascenseur PDF immédiat, plus rapide à s'effacer et assorti aux couleurs du thème
+- Balayage du bord bas en plein écran PDF laissant remonter la barre d'accueil Android sans défilement
+- Barre supérieure unifiée partout et retour exact vers l'explorateur ou Éditeur
+- Éditeur de texte : pastille de format, suivi du curseur, brouillons directs et icône Éditeur / interrupteurs dans À propos

@@ -1,0 +1,4 @@
+- PDF fast scroller appears immediately, fades briskly, and matches resume pill theme colors
+- Immersive bottom-edge swipes bring up Android navigation without scrolling the PDF
+- Unified floating pill top bar across all screens and exact Back return from PDF viewer and text editor
+- Text editor format badge, auto-scroll to active cursor, blank-first drafts, optional Editor icon, and About toggles

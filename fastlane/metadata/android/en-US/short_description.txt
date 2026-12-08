@@ -1,1 +1,1 @@
-Open source Material Design 3 file manager
+Open-source Material Design 3 file manager, PDF viewer, and text editor

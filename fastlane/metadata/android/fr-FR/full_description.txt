@@ -1,0 +1,26 @@
+Gestionnaire de fichiers, lecteur PDF isolé et éditeur de texte 100 % libres (FOSS) en Material Design 3 pour Android, maintenu par MasticShell (fork de Material Files par Hai Zhang).
+
+Respect de la vie privée :
+- 100 % libre et open source : aucune télémétrie, aucun traceur analytique, aucune publicité.
+- Journaux locaux d'activité et d'erreurs dans À propos avec durée réglable et remise à zéro à chaque mise à jour.
+
+Gestion quotidienne des fichiers :
+- Écran d'accueil avec fichiers récents, raccourcis Favoris et Corbeille, dossiers standards réorganisables, favoris et cartes de stockage.
+- Corbeille locale instantanée avec gélule d'annulation (3 s) et durée de conservation réglable.
+- Favoris et navigation multi-onglets (jusqu'à 10 onglets, automatique sur grand écran et optionnel sur téléphone).
+- Recherche hybride rapide triée par date, Analyseur de stockage circulaire et suivi en direct des transferts (Pause / Reprendre / Annuler).
+
+Lecteur PDF intégré et isolé :
+- Exécuté dans un processus dédié :pdf_viewer sans jamais charger lors de la navigation normale.
+- Propulsé nativement par Android PdfRenderer sans dépendance externe.
+- Modes continu vertical, page par page horizontal et double page, zoom HD par tuiles de 0,5x à 25x, lecture plein écran sans saut de page, miniatures, recherche, sélection de texte, PDF protégés par mot de passe et icône autonome PDF optionnelle.
+
+Éditeur de texte intégré :
+- Création directe d'un document vierge avec choix du dossier uniquement au moment d'enregistrer.
+- Pastille discrète de format (TXT, JSON, MD, XML, etc.), sélecteur d'encodage, défilement automatique vers le curseur actif pendant la saisie et icône autonome Éditeur optionnelle.
+
+Interface et outils avancés :
+- Material Design 3 et Material You (couleurs dynamiques, 20 thèmes, mode noir AMOLED pur et thème classique MD2).
+- Root et Shizuku, archives avec chiffrement ZIP AES-256, clients FTP/SFTP/SMB/WebDAV, serveur FTP intégré, USB/SD, Android TV, applications par défaut et sauvegarde/restauration chiffrée JSON.
+
+Code source : https://github.com/MasticShell/Files

@@ -1,13 +1,10 @@
-由 MasticShell 维护的 100% 开源（FOSS）Material Design 3 文件管理器（基于 Material Files）。
+由 MasticShell 维护的 100% 开源（FOSS）Material Design 3 文件管理器、进程隔离 PDF 阅读器与文本编辑器（基于 Hai Zhang 的 Material Files）。
 
 特性：
-- 100% 自由开源：轻量、简洁、安全，无任何分析或崩溃追踪组件。
-- Material Design 3 与 Material You：默认启用 MD3 与动态取色，支持自定义强调色及增强纯黑 AMOLED 夜间模式。
-- 多语言支持：支持 34 种语言与本地化应用名称。
-- 面包屑导航栏：轻松快速访问目录。
-- Root 与 Shizuku 支持：使用高权限查看和管理文件。
-- 压缩文件支持：查看、提取和创建常见压缩格式（支持 AES-256 ZIP 加密）。
-- NAS 支持：支持 FTP、SFTP、SMB 与 WebDAV 服务器，内置 FTP 服务器。
-- Linux 友好：支持符号链接、文件权限和 SELinux 上下文。
+- 100% 自由开源：无分析统计、无崩溃追踪、无广告；本地活动与错误日志可按需导出并在更新时重置。
+- 日常高效功能：默认主页概览、本地即时回收站与撤销条、收藏夹、多标签页、混合快速搜索、圆形存储分析器及实时传输控制。
+- 内置进程隔离 PDF 阅读器（:pdf_viewer）：零外部 PDF 依赖，支持连续、水平分页及双页阅读、0.5x 至 25x 分块高清缩放、缩略图、全文搜索与独立快捷图标开关。
+- 内置文本编辑器：直接新建空白草稿并在保存时另存，带格式徽标、编码切换、自动滚动跟随输入光标及独立编辑器图标开关。
+- 定制与高级核心：Material You 动态取色与纯黑 AMOLED、Root 与 Shizuku、AES-256 ZIP 加密压缩包、FTP/SFTP/SMB/WebDAV 与本地 FTP 服务器、默认应用规则及加密 JSON 备份恢复。
 
-https://github.com/MasticShell/Files
+源代码：https://github.com/MasticShell/Files

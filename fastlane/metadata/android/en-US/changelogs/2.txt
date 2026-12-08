@@ -1,0 +1,4 @@
+- Material Design 3 overhaul across file manager and dialogs
+- Process-isolated built-in PDF viewer (:pdf_viewer) with native Android PdfRenderer
+- Continuous, horizontal, and double-page PDF reading modes, thumbnails, fast scroller, search, selection, and links
+- Rolling local diagnostics logs and privacy policy

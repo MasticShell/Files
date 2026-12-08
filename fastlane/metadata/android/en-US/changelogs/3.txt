@@ -1,0 +1,4 @@
+- Visual Home dashboard with recent files, Favorites, Trash, and Storage cards
+- Instant local Trash with Undo pill and configurable retention
+- Circular Storage Analyzer, multi-tab browsing, fast hybrid search, and live Pause/Resume transfers
+- Encrypted JSON backup/restore, default app rules, and optional standalone PDF icon
