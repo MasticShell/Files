@@ -14,7 +14,7 @@ Maintained by **MasticShell**
 
 <p>
   <a href="https://github.com/MasticShell/Files/releases/latest">
-    <img src="https://img.shields.io/badge/Get_it_on-GitHub-181717?style=for-the-badge&logo=github&logoColor=white" height="44" alt="Get it on GitHub" />
+    <img src="art/get-it-on-github.png" width="210" alt="Get it on GitHub" />
   </a>
 </p>
 
