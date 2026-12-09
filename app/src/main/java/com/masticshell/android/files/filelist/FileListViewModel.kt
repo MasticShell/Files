@@ -77,6 +77,9 @@ class FileListViewModel : ViewModel() {
     private val _activeTabIndexLiveData = MutableLiveData(0)
     val activeTabIndexLiveData: LiveData<Int> = _activeTabIndexLiveData
 
+    var isSwitchingTab: Boolean = false
+        private set
+
     val activeTabIndex: Int
         get() = _activeTabIndexLiveData.valueCompat
 
@@ -175,18 +178,15 @@ class FileListViewModel : ViewModel() {
         if (tabs.size >= MAX_TABS) return false
         snapshotActiveTab(currentScrollState)
         val trail = TrailData.of(path)
-        tabs += ExplorerTab(
+        val newTab = ExplorerTab(
             id = nextTabId++,
             destination = destination,
             trailData = trail,
             title = title,
             canReturnHomeOnBack = canReturnHome
         )
-        val newIndex = tabs.lastIndex
-        _activeTabIndexLiveData.value = newIndex
-        trailLiveData.setTrailData(trail)
-        _destinationLiveData.value = destination
-        publishTabs()
+        tabs += newTab
+        activateTab(tabs.lastIndex, newTab)
         return true
     }
 
@@ -194,10 +194,7 @@ class FileListViewModel : ViewModel() {
         if (index !in tabs.indices || index == activeTabIndex) return null
         snapshotActiveTab(currentScrollState)
         val target = tabs[index]
-        _activeTabIndexLiveData.value = index
-        trailLiveData.setTrailData(target.trailData)
-        _destinationLiveData.value = target.destination
-        publishTabs()
+        activateTab(index, target)
         return target.scrollState
     }
 
@@ -210,20 +207,41 @@ class FileListViewModel : ViewModel() {
             activeTabIndex >= tabs.size -> tabs.lastIndex
             else -> activeTabIndex
         }
-        _activeTabIndexLiveData.value = newActive
-        val restoredState = if (wasActive) {
+        if (wasActive) {
             val target = tabs[newActive]
-            trailLiveData.setTrailData(target.trailData)
-            _destinationLiveData.value = target.destination
-            target.scrollState
-        } else {
-            null
+            activateTab(newActive, target)
+            return target.scrollState
+        }
+        _activeTabIndexLiveData.value = newActive
+        publishTabs()
+        return null
+    }
+
+    private fun activateTab(index: Int, target: ExplorerTab) {
+        val targetDestination = target.destination
+        val targetTrail = target.trailData
+        isSwitchingTab = true
+        try {
+            _activeTabIndexLiveData.value = index
+            if (targetDestination == ExplorerDestination.DIRECTORY) {
+                trailLiveData.setTrailData(targetTrail)
+                if (_destinationLiveData.value != targetDestination) {
+                    _destinationLiveData.value = targetDestination
+                }
+            } else {
+                if (_destinationLiveData.value != targetDestination) {
+                    _destinationLiveData.value = targetDestination
+                }
+                trailLiveData.setTrailData(targetTrail)
+            }
+        } finally {
+            isSwitchingTab = false
         }
         publishTabs()
-        return restoredState
     }
 
     fun syncActiveTab(title: String) {
+        if (isSwitchingTab) return
         val active = activeTabOrNull() ?: return
         val currentTrail = trailLiveData.currentTrailData
         var changed = false

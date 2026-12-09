@@ -606,7 +606,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         viewModel.destinationLiveData.observe(viewLifecycleOwner) { onDestinationChanged(it) }
         viewModel.tabsLiveData.observe(viewLifecycleOwner) { tabs ->
-            tabBarAdapter.submit(tabs, viewModel.activeTabIndex)
+            val idx = viewModel.activeTabIndex
+            tabBarAdapter.submit(tabs, idx)
+            if (idx in 0 until tabBarAdapter.itemCount) {
+                binding.tabBarRecyclerView.scrollToPosition(idx)
+            }
         }
         viewModel.activeTabIndexLiveData.observe(viewLifecycleOwner) { idx ->
             tabBarAdapter.submit(viewModel.tabsLiveData.value.orEmpty(), idx)
@@ -1204,7 +1208,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateBottomToolbar()
         syncCurrentTabTitle()
         updateBackCallbackEnabled()
-        if (viewModel.destination == ExplorerDestination.DIRECTORY) {
+        if (!viewModel.isSwitchingTab && viewModel.destination == ExplorerDestination.DIRECTORY) {
             AppLogStore.logActivity(
                 requireContext(),
                 "DIR",

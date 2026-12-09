@@ -1,0 +1,3 @@
+- Fixed tab state corruption when switching between Home and folder tabs, opening new tabs with +, or closing tabs
+- Auto-scroll the tab strip to the newly opened or active tab
+- Prevented spurious "Opened folder" log entries on simple tab switches

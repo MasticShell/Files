@@ -1,0 +1,3 @@
+- Correction de la corruption d'état des onglets lors du basculement entre Accueil et un dossier, de l'ajout via + ou de la fermeture d'un onglet
+- Défilement automatique de la barre d'onglets vers l'onglet actif ou nouvellement ouvert
+- Suppression des faux enregistrements « Dossier ouvert » dans le journal lors d'un simple changement d'onglet
