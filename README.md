@@ -5,7 +5,7 @@
 # Files
 
 **A clean, fast, open-source file manager, PDF reader, and text editor for Android.**  
-Maintained by **MasticShell**
+Maintained by MasticShell
 
 [![GitHub release](https://img.shields.io/github/v/release/MasticShell/Files?style=flat-square&color=1A73E8&label=Release)](https://github.com/MasticShell/Files/releases/latest)
 [![License](https://img.shields.io/github/license/MasticShell/Files?style=flat-square&color=2E7D32&label=License)](LICENSE)
