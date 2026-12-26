@@ -16,6 +16,9 @@ Maintained by MasticShell
   <a href="https://github.com/MasticShell/Files/releases/latest">
     <img src="art/get-it-on-github.png" width="210" alt="Get it on GitHub" />
   </a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/MasticShell/Files">
+    <img src="art/get-it-on-obtainium.png" width="210" alt="Get it on Obtainium" />
+  </a>
 </p>
 
 <p>
