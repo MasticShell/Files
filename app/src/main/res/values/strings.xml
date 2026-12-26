@@ -830,6 +830,8 @@
     <string name="pdf_viewer_subtitle_page_format">Page %1$d / %2$d</string>
     <string name="pdf_viewer_error_invalid_uri">Cannot open this PDF link.</string>
     <string name="pdf_viewer_error_open_failed">Unable to open this PDF file.</string>
+    <string name="pdf_viewer_error_permission_expired">Access to this file has expired. Reopen it from the app that shared it.</string>
+    <string name="file_access_permission_denied">Access to this file was denied.</string>
     <string name="pdf_viewer_error_password_unsupported">Password-protected PDFs require Android 11 or newer with system PDF updates.</string>
     <string name="pdf_viewer_no_app_found">No compatible app found.</string>
     <string name="pdf_viewer_action_open_with">Open with…</string>
@@ -1011,6 +1013,7 @@
     <string name="pdf_launcher_empty">No PDF files found</string>
     <string name="pdf_launcher_last_page_format">Page %1$d</string>
     <string name="pdf_launcher_search_hint">Filter PDF files…</string>
+    <string name="pdf_launcher_file_not_found">This file no longer exists.</string>
 
     <string name="storage_analyzer_refining">Refining scan…</string>
 

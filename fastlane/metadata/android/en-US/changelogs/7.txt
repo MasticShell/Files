@@ -1,0 +1,4 @@
+- Fixed crashes when reopening PDFs previously shared from external apps (WhatsApp, Gmail, Telegram) after temporary permissions expire
+- Automatically resolve expired recent PDF links to their local copy when available, preserving the last read page
+- Immediately remove deleted or trashed PDFs from the PDF hub and stop logging expired permissions as errors
+- Fixed Share, Open with, Print, and read-only document permission handling across the PDF viewer and Text Editor

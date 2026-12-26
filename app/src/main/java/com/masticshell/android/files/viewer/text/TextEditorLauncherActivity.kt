@@ -8,11 +8,13 @@ package com.masticshell.android.files.viewer.text
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.Process
 import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
@@ -23,6 +25,7 @@ import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
@@ -90,6 +93,13 @@ class TextEditorLauncherActivity : AppActivity() {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             )
         } catch (_: Exception) {
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {
+            }
         }
         launchEditorForUri(uri)
     }
@@ -407,12 +417,39 @@ class TextEditorLauncherActivity : AppActivity() {
         } catch (_: Exception) {
             null
         } ?: "text/plain"
+        val canGrantWrite = runCatching {
+            checkUriPermission(
+                uri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val grantFlags = if (canGrantWrite) {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        } else {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+        }
         val intent = Intent(Intent.ACTION_VIEW)
             .setClass(this, TextEditorActivity::class.java)
             .setDataAndType(uri, mime)
             .putExtra(TextEditorContract.EXTRA_RETURN_TO_EDITOR_HUB, true)
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        startActivity(intent)
+            .addFlags(grantFlags)
+        try {
+            startActivity(intent)
+        } catch (_: SecurityException) {
+            Toast.makeText(
+                this,
+                R.string.file_access_permission_denied,
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                R.string.file_access_permission_denied,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun formatParent(parent: String?, primaryRoot: String): String? {

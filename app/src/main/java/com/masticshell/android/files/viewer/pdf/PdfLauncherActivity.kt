@@ -10,11 +10,15 @@ import android.content.ComponentName
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Process
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.system.Os
 import android.system.OsConstants
@@ -26,12 +30,15 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.PdfLauncherActivityBinding
@@ -54,7 +61,9 @@ import java.util.Locale
  * - Pass 1 (instant): MediaStore.Files query (up to 2000 PDFs).
  * - Pass 2 (background): fast local storage walk catching unindexed, brand-new, or .nomedia PDFs.
  *
- * The "Open a PDF" button opens MasticShell Files itself directly on its Home screen.
+ * Strictly read-only on PdfReadingStateStore; expired external content:// URIs are resolved
+ * cleanly to local copies when available (with fallback reading-state key preservation) or
+ * omitted to prevent SecurityException crashes.
  */
 class PdfLauncherActivity : AppCompatActivity() {
 
@@ -64,11 +73,15 @@ class PdfLauncherActivity : AppCompatActivity() {
 
     private var allRecent: List<PdfEntry> = emptyList()
     private var allDevice: List<PdfEntry> = emptyList()
+    private var lastDeviceByPath: Map<String, PdfResolvedEntry> = emptyMap()
     private var searchOpen = false
     private var query = ""
     private var loadJob: Job? = null
 
     private lateinit var searchBackCallback: OnBackPressedCallback
+
+    private val ownAuthority: String
+        get() = "$packageName.file_provider"
 
     private val pickFromFilesLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -76,13 +89,14 @@ class PdfLauncherActivity : AppCompatActivity() {
         if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
         val data = result.data ?: return@registerForActivityResult
         val uri = data.data ?: return@registerForActivityResult
-        val localPath = extractLocalFilePath(uri)
+        val localPath = PdfLauncherLogic.extractLocalFilePath(uri.toString(), ownAuthority)
         val localFile = localPath?.let(::File)?.takeIf { it.isFile }
         launchViewer(
             uri = uri,
             displayName = localFile?.name,
             displayPath = localFile?.absolutePath,
-            fileSize = localFile?.length() ?: -1L
+            fileSize = localFile?.length() ?: -1L,
+            fallbackStateKey = null
         )
     }
 
@@ -96,7 +110,13 @@ class PdfLauncherActivity : AppCompatActivity() {
             )
         } catch (_: Exception) {
         }
-        launchViewer(uri, displayName = null, displayPath = null, fileSize = -1L)
+        launchViewer(
+            uri = uri,
+            displayName = null,
+            displayPath = null,
+            fileSize = -1L,
+            fallbackStateKey = null
+        )
     }
 
     override fun attachBaseContext(newBase: Context) {
@@ -125,7 +145,14 @@ class PdfLauncherActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, searchBackCallback)
 
         adapter = PdfListAdapter { entry ->
-            launchViewer(entry.uri, entry.name, entry.displayPath, entry.sizeBytes)
+            launchViewer(
+                uri = entry.uri,
+                displayName = entry.name,
+                displayPath = entry.displayPath,
+                fileSize = entry.sizeBytes,
+                fallbackStateKey = entry.fallbackStateKey,
+                sourceEntry = entry
+            )
         }
         binding.recyclerView.layoutManager = LinearLayoutManager(this)
         binding.recyclerView.adapter = adapter
@@ -185,6 +212,7 @@ class PdfLauncherActivity : AppCompatActivity() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         if (open) {
             binding.searchInput.requestFocus()
+            @Suppress("DEPRECATION")
             imm?.showSoftInput(binding.searchInput, InputMethodManager.SHOW_IMPLICIT)
         } else {
             binding.searchInput.setText("")
@@ -196,46 +224,74 @@ class PdfLauncherActivity : AppCompatActivity() {
 
     private fun loadPdfLists() {
         loadJob?.cancel()
+        val hasWarmSnapshot = lastDeviceByPath.isNotEmpty()
         binding.progressBar.isVisible = allRecent.isEmpty() && allDevice.isEmpty()
         loadJob = lifecycleScope.launch {
             val stateByKey = withContext(Dispatchers.IO) {
                 PdfReadingStateStore.loadAllByKey(this@PdfLauncherActivity)
             }
+
+            // When returning to the PDF hub, immediately prune any deleted/trashed files from the
+            // warm snapshot and refresh page badges + recents order without flickering .nomedia PDFs.
+            if (hasWarmSnapshot) {
+                val (liveWarmMap, warmRecents, warmDevice) = withContext(Dispatchers.IO) {
+                    val live = LinkedHashMap<String, PdfResolvedEntry>(lastDeviceByPath.size)
+                    for ((p, entry) in lastDeviceByPath) {
+                        val f = File(p)
+                        if (f.isFile && f.length() > 0L) {
+                            live[p] = entry
+                        }
+                    }
+                    val (r, d) = buildSections(stateByKey, live)
+                    Triple(live, r, d)
+                }
+                lastDeviceByPath = liveWarmMap
+                if (warmRecents != allRecent || warmDevice != allDevice) {
+                    allRecent = warmRecents
+                    allDevice = warmDevice
+                    binding.progressBar.isVisible = false
+                    renderFiltered()
+                }
+            }
+
             // Pass 1: fast indexed MediaStore scan
             val pass1Map = withContext(Dispatchers.IO) {
-                queryMediaStorePdfs(stateByKey)
+                queryMediaStorePdfs()
             }
-            val (recents1, device1) = withContext(Dispatchers.IO) {
-                buildSections(stateByKey, pass1Map)
+            if (!hasWarmSnapshot) {
+                val (recents1, device1) = withContext(Dispatchers.IO) {
+                    buildSections(stateByKey, pass1Map)
+                }
+                allRecent = recents1
+                allDevice = device1
+                binding.progressBar.isVisible = false
+                renderFiltered()
             }
-            allRecent = recents1
-            allDevice = device1
-            binding.progressBar.isVisible = false
-            renderFiltered()
 
             // Pass 2: fast background disk walk to catch unindexed / fresh / .nomedia PDFs
             val mergedMap = withContext(Dispatchers.IO) {
                 val merged = LinkedHashMap(pass1Map)
-                walkDiskForPdfs(stateByKey, merged)
+                walkDiskForPdfs(merged)
                 merged
             }
-            if (mergedMap.size != pass1Map.size) {
-                val (recents2, device2) = withContext(Dispatchers.IO) {
-                    buildSections(stateByKey, mergedMap)
-                }
+            lastDeviceByPath = mergedMap
+            val (recents2, device2) = withContext(Dispatchers.IO) {
+                buildSections(stateByKey, mergedMap)
+            }
+            if (recents2 != allRecent || device2 != allDevice || binding.progressBar.isVisible) {
                 allRecent = recents2
                 allDevice = device2
+                binding.progressBar.isVisible = false
                 renderFiltered()
             }
         }
     }
 
-    private fun queryMediaStorePdfs(
-        stateByKey: Map<String, PdfReadingState>
-    ): LinkedHashMap<String, PdfEntry> {
-        val deviceByPath = LinkedHashMap<String, PdfEntry>()
+    private fun queryMediaStorePdfs(): LinkedHashMap<String, PdfResolvedEntry> {
+        val deviceByPath = LinkedHashMap<String, PdfResolvedEntry>()
         @Suppress("DEPRECATION")
         val primaryRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+        val authority = ownAuthority
 
         try {
             val externalUri = MediaStore.Files.getContentUri("external")
@@ -263,14 +319,14 @@ class PdfLauncherActivity : AppCompatActivity() {
                 val iMod = cursor.getColumnIndex(modCol)
                 while (cursor.moveToNext() && deviceByPath.size < MAX_MEDIASTORE_RESULTS) {
                     val path = if (iData >= 0) cursor.getString(iData) else null
-                    if (path.isNullOrBlank() || isExcludedPath(path)) continue
+                    if (path.isNullOrBlank() || PdfLauncherLogic.isExcludedPath(path)) continue
                     val file = File(path)
                     if (!file.isFile) continue
                     val id = if (iId >= 0) cursor.getLong(iId) else -1L
-                    val contentUri = if (id >= 0L) {
-                        ContentUris.withAppendedId(externalUri, id)
+                    val contentUriString = if (id >= 0L) {
+                        ContentUris.withAppendedId(externalUri, id).toString()
                     } else {
-                        buildFileProviderUri(file)
+                        PdfLauncherLogic.buildFileProviderUriString(file.absolutePath, authority)
                     }
                     val size = file.length().takeIf { it > 0L }
                         ?: (if (iSize >= 0) cursor.getLong(iSize) else 0L)
@@ -278,18 +334,16 @@ class PdfLauncherActivity : AppCompatActivity() {
                         ?.takeIf { it.isNotBlank() } ?: file.name
                     val modMs = file.lastModified().takeIf { it > 0L }
                         ?: ((if (iMod >= 0) cursor.getLong(iMod) else 0L) * 1000L)
-                    val saved = findSavedState(stateByKey, contentUri, path, size)
                     val parentRel = formatParent(file.parent, primaryRoot)
-                    deviceByPath[path] = PdfEntry(
-                        uri = contentUri,
+                    deviceByPath[path] = PdfResolvedEntry(
+                        uriString = contentUriString,
                         name = name,
                         displayPath = path,
                         parentLabel = parentRel,
                         sizeBytes = size,
                         lastModifiedMs = modMs,
-                        lastPageIndex = saved?.lastPageIndex ?: -1,
-                        lastOpenedAt = saved?.lastOpenedAt ?: 0L,
-                        searchText = normalizeSearch("$name ${parentRel.orEmpty()}")
+                        lastPageIndex = -1,
+                        lastOpenedAt = 0L
                     )
                 }
             }
@@ -299,11 +353,11 @@ class PdfLauncherActivity : AppCompatActivity() {
     }
 
     private suspend fun walkDiskForPdfs(
-        stateByKey: Map<String, PdfReadingState>,
-        outByPath: LinkedHashMap<String, PdfEntry>
+        outByPath: LinkedHashMap<String, PdfResolvedEntry>
     ) {
         @Suppress("DEPRECATION")
         val primaryRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
+        val authority = ownAuthority
         val roots = LinkedHashSet<File>()
         val primary = File(primaryRoot)
         if (primary.isDirectory) roots += primary
@@ -328,29 +382,27 @@ class PdfLauncherActivity : AppCompatActivity() {
             val children = dir.listFiles() ?: continue
             for (c in children) {
                 val name = c.name
-                if (name == ".masticshell_trash") continue
+                if (name.equals(".masticshell_trash", ignoreCase = true)) continue
                 val abs = c.absolutePath
                 if (c.isDirectory) {
-                    if (depth < MAX_WALK_DEPTH && !isExcludedDir(abs) && !isSymlinkFast(abs)) {
+                    if (depth < MAX_WALK_DEPTH && !PdfLauncherLogic.isExcludedDir(abs) && !isSymlinkFast(abs)) {
                         stack.addLast(c to (depth + 1))
                     }
                 } else if (name.endsWith(".pdf", ignoreCase = true) && c.isFile) {
                     if (abs in outByPath) continue
                     val size = c.length()
                     if (size <= 0L) continue
-                    val fpUri = buildFileProviderUri(c)
-                    val saved = findSavedState(stateByKey, fpUri, abs, size)
+                    val fpUriString = PdfLauncherLogic.buildFileProviderUriString(abs, authority)
                     val parentRel = formatParent(c.parent, primaryRoot)
-                    outByPath[abs] = PdfEntry(
-                        uri = fpUri,
+                    outByPath[abs] = PdfResolvedEntry(
+                        uriString = fpUriString,
                         name = name,
                         displayPath = abs,
                         parentLabel = parentRel,
                         sizeBytes = size,
                         lastModifiedMs = c.lastModified(),
-                        lastPageIndex = saved?.lastPageIndex ?: -1,
-                        lastOpenedAt = saved?.lastOpenedAt ?: 0L,
-                        searchText = normalizeSearch("$name ${parentRel.orEmpty()}")
+                        lastPageIndex = -1,
+                        lastOpenedAt = 0L
                     )
                     if (outByPath.size >= MAX_TOTAL_PDFS) break
                 }
@@ -360,118 +412,103 @@ class PdfLauncherActivity : AppCompatActivity() {
 
     private fun buildSections(
         stateByKey: Map<String, PdfReadingState>,
-        deviceByPath: Map<String, PdfEntry>
+        deviceByPath: Map<String, PdfResolvedEntry>
     ): Pair<List<PdfEntry>, List<PdfEntry>> {
         @Suppress("DEPRECATION")
         val primaryRoot = Environment.getExternalStorageDirectory().absolutePath.trimEnd('/')
-        val recentList = mutableListOf<PdfEntry>()
-        val recentPaths = HashSet<String>()
-        val recentUris = HashSet<String>()
+        val authority = ownAuthority
 
-        val sortedStates = stateByKey.values
-            .filter {
-                it.lastOpenedAt > 0L &&
-                    (!it.displayPath.isNullOrEmpty() || !it.uriString.isNullOrEmpty())
-            }
-            .sortedByDescending { it.lastOpenedAt }
-            .take(20)
+        // Hoist persisted URI permissions once (zero wake-up of main or third-party providers).
+        val persistedReadUris = runCatching {
+            contentResolver.persistedUriPermissions
+                .filter { it.isReadPermission }
+                .mapTo(HashSet()) { it.uri.toString() }
+        }.getOrDefault(emptySet())
 
-        for (st in sortedStates) {
-            val path = st.displayPath
-            if (path != null) {
+        val myPid = Process.myPid()
+        val myUid = Process.myUid()
+
+        val result = PdfLauncherLogic.resolveSections(
+            stateByKey = stateByKey,
+            deviceByPath = deviceByPath,
+            ownAuthority = authority,
+            probeLocalFile = { path ->
                 val f = File(path)
-                if (f.isFile && !isExcludedPath(path)) {
-                    val matched = deviceByPath[path]
-                    val uri = matched?.uri
-                        ?: st.uriString?.let { runCatching { Uri.parse(it) }.getOrNull() }
-                        ?: buildFileProviderUri(f)
-                    if (recentPaths.add(path)) {
-                        recentUris.add(uri.toString())
-                        val name = st.displayName ?: f.name
-                        val parentRel = formatParent(f.parent, primaryRoot)
-                        recentList += PdfEntry(
-                            uri = uri,
-                            name = name,
-                            displayPath = path,
-                            parentLabel = parentRel,
-                            sizeBytes = f.length(),
-                            lastModifiedMs = f.lastModified(),
-                            lastPageIndex = st.lastPageIndex,
-                            lastOpenedAt = st.lastOpenedAt,
-                            searchText = normalizeSearch("$name ${parentRel.orEmpty()}")
-                        )
-                    }
-                    continue
+                val size = if (f.isFile) f.length() else 0L
+                if (size > 0L) {
+                    PdfLocalFileSnapshot(
+                        absolutePath = f.absolutePath,
+                        name = f.name,
+                        parentPath = f.parent,
+                        sizeBytes = size,
+                        lastModifiedMs = f.lastModified()
+                    )
+                } else {
+                    null
                 }
-            }
-            val rawUri = st.uriString ?: continue
-            if (rawUri.startsWith("content://") && recentUris.add(rawUri)) {
-                val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: continue
-                val name = st.displayName ?: parsed.lastPathSegment ?: "PDF"
-                recentList += PdfEntry(
-                    uri = parsed,
-                    name = name,
-                    displayPath = path,
-                    parentLabel = null,
-                    sizeBytes = st.fileSize,
-                    lastModifiedMs = st.lastOpenedAt,
-                    lastPageIndex = st.lastPageIndex,
-                    lastOpenedAt = st.lastOpenedAt,
-                    searchText = normalizeSearch(name)
-                )
-            }
-        }
+            },
+            classifyContentUri = { uriStr ->
+                classifyContentUri(uriStr, authority, persistedReadUris, myPid, myUid)
+            },
+            formatParent = { parent -> formatParent(parent, primaryRoot) }
+        )
 
-        for (entry in deviceByPath.values) {
-            if (entry.lastOpenedAt > 0L && entry.displayPath != null &&
-                entry.displayPath !in recentPaths && recentList.size < 20
-            ) {
-                recentPaths.add(entry.displayPath)
-                recentList += entry
-            }
-        }
-        recentList.sortByDescending { it.lastOpenedAt }
-
-        val deviceOnly = deviceByPath.values
-            .filter { it.displayPath !in recentPaths }
-            .sortedByDescending { it.lastModifiedMs }
-        return recentList to deviceOnly
+        return result.recents.mapNotNull(::toPdfEntry) to result.deviceOnly.mapNotNull(::toPdfEntry)
     }
 
-    private fun findSavedState(
-        stateByKey: Map<String, PdfReadingState>,
-        uri: Uri,
-        path: String,
-        size: Long
-    ): PdfReadingState? {
-        val key = PdfReadingStateStore.computeKey(uri, path, size)
-        stateByKey[key]?.let { return it }
-        return stateByKey.values.find { it.displayPath == path }
+    private fun classifyContentUri(
+        uriStr: String,
+        authority: String,
+        persistedReadUris: Set<String>,
+        pid: Int,
+        uid: Int
+    ): PdfContentUriAccess {
+        val parsed = runCatching { Uri.parse(uriStr) }.getOrNull() ?: return PdfContentUriAccess.DENIED
+        if (parsed.scheme != "content") return PdfContentUriAccess.DENIED
+        val uriAuthority = parsed.authority.orEmpty()
+        // Own FileProvider (SMB, SFTP, FTP, WebDAV, archive): never probe provider I/O.
+        if (uriAuthority == authority) return PdfContentUriAccess.OWN_OR_PERSISTED
+        // Persisted SAF document or SAF document-tree URI.
+        val treeUriStr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            runCatching {
+                if (DocumentsContract.isTreeUri(parsed)) {
+                    DocumentsContract.buildTreeDocumentUri(
+                        uriAuthority,
+                        DocumentsContract.getTreeDocumentId(parsed)
+                    ).toString()
+                } else {
+                    null
+                }
+            }.getOrNull()
+        } else {
+            null
+        }
+        if (PdfLauncherLogic.isPersistedReadUri(uriStr, persistedReadUris, treeUriStr)) {
+            return PdfContentUriAccess.OWN_OR_PERSISTED
+        }
+        // Active grant check via system_server (guarded against cross-user SecurityException
+        // from Dual Apps / Work Profile / Private Space).
+        val granted = runCatching {
+            checkUriPermission(parsed, pid, uid, Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        return if (granted) PdfContentUriAccess.TRANSIENT_GRANT else PdfContentUriAccess.DENIED
     }
 
-    private fun buildFileProviderUri(file: File): Uri =
-        Uri.Builder()
-            .scheme("content")
-            .authority("$packageName.file_provider")
-            .appendPath(file.toURI().toString())
-            .build()
-
-    private fun extractLocalFilePath(uri: Uri): String? {
-        if (uri.scheme == "file") return uri.path
-        if (uri.scheme == "content" && uri.authority?.endsWith(".file_provider") == true) {
-            val raw = uri.path.orEmpty()
-            val d1 = Uri.decode(raw).trimStart('/')
-            val d2 = Uri.decode(d1).trimStart('/')
-            val candidate = when {
-                d2.startsWith("file://", ignoreCase = true) -> d2
-                d1.startsWith("file://", ignoreCase = true) -> d1
-                else -> null
-            }
-            if (candidate != null) {
-                return runCatching { Uri.parse(candidate).path }.getOrNull()
-            }
-        }
-        return null
+    private fun toPdfEntry(resolved: PdfResolvedEntry): PdfEntry? {
+        val uri = runCatching { Uri.parse(resolved.uriString) }.getOrNull() ?: return null
+        return PdfEntry(
+            uri = uri,
+            name = resolved.name,
+            displayPath = resolved.displayPath,
+            parentLabel = resolved.parentLabel,
+            sizeBytes = resolved.sizeBytes,
+            lastModifiedMs = resolved.lastModifiedMs,
+            lastPageIndex = resolved.lastPageIndex,
+            lastOpenedAt = resolved.lastOpenedAt,
+            fallbackStateKey = resolved.fallbackStateKey,
+            searchText = normalizeSearch("${resolved.name} ${resolved.parentLabel.orEmpty()}")
+        )
     }
 
     private fun renderFiltered() {
@@ -498,7 +535,7 @@ class PdfLauncherActivity : AppCompatActivity() {
             rows += Row.Header(getString(R.string.pdf_launcher_device_section))
             device.forEach { rows += Row.Item(it) }
         }
-        adapter.submit(rows)
+        adapter.submitList(rows)
         val isEmpty = rows.isEmpty() && !binding.progressBar.isVisible
         binding.emptyView.isVisible = isEmpty
         binding.recyclerView.isVisible = !isEmpty
@@ -508,11 +545,26 @@ class PdfLauncherActivity : AppCompatActivity() {
         uri: Uri,
         displayName: String?,
         displayPath: String?,
-        fileSize: Long
+        fileSize: Long,
+        fallbackStateKey: String?,
+        sourceEntry: PdfEntry? = null
     ) {
-        val intent = Intent(Intent.ACTION_VIEW)
+        if (displayPath != null && PdfLauncherLogic.isLocalPosixPath(displayPath)) {
+            val localFile = File(displayPath)
+            if (!localFile.isFile || localFile.length() <= 0L) {
+                AppLogStore.logActivity(this, "PDF", "Skipped missing or trashed PDF: $displayPath")
+                Toast.makeText(
+                    this,
+                    R.string.pdf_launcher_file_not_found,
+                    Toast.LENGTH_SHORT
+                ).show()
+                removeEntryFromLists(sourceEntry, displayPath)
+                return
+            }
+        }
+        fun buildViewIntent(u: Uri): Intent = Intent(Intent.ACTION_VIEW)
             .setClass(this, PdfViewerActivity::class.java)
-            .setDataAndType(uri, "application/pdf")
+            .setDataAndType(u, "application/pdf")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .apply {
                 if (!displayName.isNullOrBlank()) {
@@ -524,8 +576,61 @@ class PdfLauncherActivity : AppCompatActivity() {
                 if (fileSize >= 0L) {
                     putExtra(PdfViewerContract.EXTRA_FILE_SIZE, fileSize)
                 }
+                if (!fallbackStateKey.isNullOrBlank()) {
+                    putExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY, fallbackStateKey)
+                }
             }
-        startActivity(intent)
+        try {
+            startActivity(buildViewIntent(uri))
+        } catch (_: SecurityException) {
+            // If a local file still exists on disk but its MediaStore URI changed/expired, retry
+            // seamlessly with our own FileProvider URI.
+            if (displayPath != null && PdfLauncherLogic.isLocalPosixPath(displayPath) &&
+                uri.authority != ownAuthority && File(displayPath).isFile
+            ) {
+                val fpUri = Uri.parse(
+                    PdfLauncherLogic.buildFileProviderUriString(displayPath, ownAuthority)
+                )
+                try {
+                    startActivity(buildViewIntent(fpUri))
+                    return
+                } catch (_: Exception) {
+                }
+            }
+            // Expired external URI grant is an expected Android lifecycle event, not an app error.
+            AppLogStore.logActivity(
+                this,
+                "PDF",
+                "Expired URI permission in PDF launcher: ${displayPath ?: uri}"
+            )
+            Toast.makeText(
+                this,
+                R.string.pdf_viewer_error_permission_expired,
+                Toast.LENGTH_LONG
+            ).show()
+            removeEntryFromLists(sourceEntry, displayPath)
+        } catch (e: Exception) {
+            AppLogStore.logError(this, "PDF", "Failed to launch PDF viewer: ${displayPath ?: uri}", e)
+            Toast.makeText(
+                this,
+                R.string.pdf_viewer_error_open_failed,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun removeEntryFromLists(sourceEntry: PdfEntry?, displayPath: String?) {
+        val stableId = sourceEntry?.stableId
+        if (stableId != null) {
+            allRecent = allRecent.filterNot { it.stableId == stableId }
+            allDevice = allDevice.filterNot { it.stableId == stableId }
+        }
+        if (displayPath != null && displayPath in lastDeviceByPath) {
+            lastDeviceByPath = lastDeviceByPath.filterKeys { it != displayPath }
+        }
+        if (stableId != null || displayPath != null) {
+            renderFiltered()
+        }
     }
 
     private fun formatParent(parent: String?, primaryRoot: String): String? {
@@ -546,8 +651,12 @@ class PdfLauncherActivity : AppCompatActivity() {
         val lastModifiedMs: Long,
         val lastPageIndex: Int,
         val lastOpenedAt: Long,
+        val fallbackStateKey: String?,
         val searchText: String
-    )
+    ) {
+        val stableId: String
+            get() = displayPath ?: uri.toString()
+    }
 
     private sealed class Row {
         data class Header(val title: String) : Row()
@@ -556,18 +665,9 @@ class PdfLauncherActivity : AppCompatActivity() {
 
     private class PdfListAdapter(
         private val onClick: (PdfEntry) -> Unit
-    ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    ) : ListAdapter<Row, RecyclerView.ViewHolder>(ROW_DIFF) {
 
-        private var rows: List<Row> = emptyList()
-
-        fun submit(newRows: List<Row>) {
-            rows = newRows
-            notifyDataSetChanged()
-        }
-
-        override fun getItemCount(): Int = rows.size
-
-        override fun getItemViewType(position: Int): Int = when (rows[position]) {
+        override fun getItemViewType(position: Int): Int = when (getItem(position)) {
             is Row.Header -> TYPE_HEADER
             is Row.Item -> TYPE_ITEM
         }
@@ -596,7 +696,7 @@ class PdfLauncherActivity : AppCompatActivity() {
         }
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            when (val row = rows[position]) {
+            when (val row = getItem(position)) {
                 is Row.Header -> (holder as HeaderVH).textView.text = row.title
                 is Row.Item -> {
                     val e = row.entry
@@ -630,6 +730,17 @@ class PdfLauncherActivity : AppCompatActivity() {
         companion object {
             private const val TYPE_HEADER = 0
             private const val TYPE_ITEM = 1
+
+            private val ROW_DIFF = object : DiffUtil.ItemCallback<Row>() {
+                override fun areItemsTheSame(oldItem: Row, newItem: Row): Boolean = when {
+                    oldItem is Row.Header && newItem is Row.Header -> oldItem.title == newItem.title
+                    oldItem is Row.Item && newItem is Row.Item -> oldItem.entry.stableId == newItem.entry.stableId
+                    else -> false
+                }
+
+                override fun areContentsTheSame(oldItem: Row, newItem: Row): Boolean =
+                    oldItem == newItem
+            }
         }
     }
 
@@ -648,17 +759,6 @@ class PdfLauncherActivity : AppCompatActivity() {
             val nfd = Normalizer.normalize(input, Normalizer.Form.NFD)
             return DIACRITICS_REGEX.replace(nfd, "").lowercase(Locale.ROOT).trim()
         }
-
-        private fun isExcludedPath(path: String): Boolean =
-            path.contains("/.masticshell_trash/") ||
-                path.endsWith("/.masticshell_trash") ||
-                path.contains("/Android/data/") ||
-                path.contains("/Android/obb/")
-
-        private fun isExcludedDir(path: String): Boolean =
-            path.endsWith("/.masticshell_trash") ||
-                path.endsWith("/Android/data") ||
-                path.endsWith("/Android/obb")
 
         private fun isSymlinkFast(absPath: String): Boolean = try {
             OsConstants.S_ISLNK(Os.lstat(absPath).st_mode)

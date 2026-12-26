@@ -23,6 +23,7 @@ class PdfFilePrintDocumentAdapter(
     private val documentName: String,
     private val pageCount: Int,
     private val cachedFile: File?,
+    private val localFilePath: String? = null,
     private val sourceUri: Uri
 ) : PrintDocumentAdapter() {
 
@@ -51,10 +52,11 @@ class PdfFilePrintDocumentAdapter(
         callback: WriteResultCallback
     ) {
         try {
-            val input = if (cachedFile != null && cachedFile.exists()) {
-                FileInputStream(cachedFile)
-            } else {
-                context.contentResolver.openInputStream(sourceUri)
+            val localFile = localFilePath?.let(::File)?.takeIf { it.isFile && it.canRead() }
+            val input = when {
+                cachedFile != null && cachedFile.exists() -> FileInputStream(cachedFile)
+                localFile != null -> FileInputStream(localFile)
+                else -> context.contentResolver.openInputStream(sourceUri)
             }
             if (input == null) {
                 callback.onWriteFailed("Unable to read PDF source")

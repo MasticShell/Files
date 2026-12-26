@@ -1,0 +1,4 @@
+- Correction du crash à la réouverture de PDF précédemment ouverts depuis une application externe (WhatsApp, Gmail, Telegram) après expiration de la permission temporaire
+- Redirection automatique des liens récents expirés vers leur copie locale si présente, en conservant la dernière page lue
+- Retrait immédiat des PDF supprimés ou mis à la corbeille dans la sous-app PDF, sans consigner les permissions expirées dans le journal d'erreurs
+- Correction du partage, d'Ouvrir avec, de l'impression et de l'ouverture de documents en lecture seule dans le lecteur PDF et l'éditeur

@@ -16,11 +16,13 @@ import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.print.PrintManager
 import android.text.Editable
@@ -58,10 +60,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 import java.util.TreeMap
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -80,6 +82,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private var loadedSource: LoadedPdfSource? = null
     private var engine: PdfDocumentEngine? = null
     private var stateKey: String? = null
+    private var pendingFallbackStateKey: String? = null
+    private var supersedeStateKey: String? = null
+    private var isPermissionError = false
 
     private var currentDisplayMode = PdfDisplayMode.VERTICAL_CONTINUOUS
     private var currentCoverPage = false
@@ -163,6 +168,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        persistReadingStateAsync()
         setIntent(intent)
         handleIncomingIntent(intent)
     }
@@ -398,6 +404,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 action(
                     titleRes = R.string.pdf_viewer_action_open_with,
                     iconRes = R.drawable.ic_pdf_open_in_new_24dp,
+                    enabled = !isPermissionError,
                     onClick = { openWithExternalApp() }
                 )
                 action(
@@ -712,6 +719,11 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         val extraName = try { intent.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME) } catch (_: Throwable) { null }
         val extraPath = try { intent.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
         val extraSize = try { intent.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) } catch (_: Throwable) { -1L }
+        val extraFallbackKey = try {
+            intent.getStringExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY)
+        } catch (_: Throwable) {
+            null
+        }
 
         val preliminaryName = extraName?.takeIf { it.isNotBlank() }
             ?: uri.lastPathSegment?.substringAfterLast('/')
@@ -726,6 +738,11 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         saveStateJob?.cancel()
         persistReadingStateAsync()
         stateKey = null
+        pendingFallbackStateKey = extraFallbackKey?.takeIf { it.isNotBlank() }
+        supersedeStateKey = null
+        isPermissionError = false
+        binding.shareButton.isEnabled = true
+        binding.shareButton.alpha = 1f
         currentSelection = null
         binding.selectionActionCard.isVisible = false
         loadJob?.cancel()
@@ -797,6 +814,18 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             } catch (e: CancellationException) {
                 loadedRef.getAndSet(null)?.close()
                 throw e
+            } catch (e: SecurityException) {
+                loadedRef.getAndSet(null)?.close()
+                if (isDestroyed || isFinishing || loadGen != gen) return@launch
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Expired or denied URI permission loading PDF: ${extraPath ?: uri}"
+                )
+                showError(
+                    getString(R.string.pdf_viewer_error_permission_expired),
+                    canOpenWith = false
+                )
             } catch (e: Exception) {
                 loadedRef.getAndSet(null)?.close()
                 if (isDestroyed || isFinishing || loadGen != gen) return@launch
@@ -827,8 +856,15 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     source.displayPath,
                     source.fileSize
                 )
+                val fallbackKey = pendingFallbackStateKey?.takeIf { it != key }
                 val saved = withContext(Dispatchers.IO) {
-                    PdfReadingStateStore.load(this@PdfViewerActivity, key)
+                    val primary = PdfReadingStateStore.load(this@PdfViewerActivity, key)
+                    val fallback = if (fallbackKey != null) {
+                        PdfReadingStateStore.load(this@PdfViewerActivity, fallbackKey)
+                    } else {
+                        null
+                    }
+                    PdfLauncherLogic.pickBestSavedState(primary, fallback)
                 }
                 val opened = withContext(Dispatchers.IO) {
                     PdfDocumentEngine.open(
@@ -845,10 +881,16 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 engine = opened
                 openedRef.set(null)
                 stateKey = key
+                supersedeStateKey = fallbackKey
+                pendingFallbackStateKey = null
                 currentDisplayMode = saved.displayMode
                 currentCoverPage = saved.coverPage
                 val initialPage = saved.lastPageIndex.coerceIn(0, opened.pageCount - 1)
                 currentPageIndex = initialPage
+
+                if (supersedeStateKey != null) {
+                    persistReadingStateAsync()
+                }
 
                 binding.loadingContainer.isVisible = false
                 binding.mainFabCard.isVisible = true
@@ -890,6 +932,18 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 } else {
                     showPasswordDialog(source, isWrongPassword = e.isWrongPassword)
                 }
+            } catch (e: SecurityException) {
+                openedRef.getAndSet(null)?.close()
+                if (isDestroyed || isFinishing || loadGen != gen) return@launch
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Expired or denied URI permission opening PDF: ${source.displayPath ?: source.originalUri}"
+                )
+                showError(
+                    getString(R.string.pdf_viewer_error_permission_expired),
+                    canOpenWith = false
+                )
             } catch (e: Exception) {
                 openedRef.getAndSet(null)?.close()
                 if (isDestroyed || isFinishing || loadGen != gen) return@launch
@@ -927,10 +981,14 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         }
     }
 
-    private fun showError(message: String) {
+    private fun showError(message: String, canOpenWith: Boolean = true) {
+        isPermissionError = !canOpenWith
         binding.loadingContainer.isVisible = false
         binding.mainFabCard.isVisible = false
         binding.errorText.text = message
+        binding.errorOpenWithButton.isVisible = canOpenWith
+        binding.shareButton.isEnabled = canOpenWith
+        binding.shareButton.alpha = if (canOpenWith) 1f else 0.38f
         binding.errorContainer.isVisible = true
         setChromeVisible(true)
     }
@@ -1406,23 +1464,59 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     // region External actions (Share, Open with, Save as, Print)
 
+    private fun resolveShareableUri(): Uri? {
+        val raw = sourceUri ?: return null
+        val authority = "$packageName.file_provider"
+        val intentPath = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
+        val localPath = loadedSource?.displayPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
+            ?: intentPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
+            ?: PdfLauncherLogic.extractLocalFilePath(raw.toString(), authority)
+        val shouldWrapForExternalGrant = raw.scheme == "file" ||
+            (raw.scheme == "content" && raw.authority == "media")
+        if (shouldWrapForExternalGrant && localPath != null) {
+            return Uri.parse(PdfLauncherLogic.buildFileProviderUriString(localPath, authority))
+        }
+        return raw
+    }
+
     private fun sharePdf() {
-        val uri = sourceUri ?: return
+        if (isPermissionError) {
+            Toast.makeText(this, R.string.pdf_viewer_error_permission_expired, Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = resolveShareableUri() ?: return
         val name = loadedSource?.displayName ?: "document.pdf"
         val sendIntent = Intent(Intent.ACTION_SEND)
             .setType("application/pdf")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .putExtra(Intent.EXTRA_TITLE, name)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        sendIntent.clipData = ClipData.newUri(contentResolver, name, uri)
+        sendIntent.clipData = ClipData(name, arrayOf("application/pdf"), ClipData.Item(uri))
         startActivitySafe(Intent.createChooser(sendIntent, getString(R.string.share)))
     }
 
     private fun openWithExternalApp() {
-        val uri = sourceUri ?: return
+        if (isPermissionError) {
+            Toast.makeText(this, R.string.pdf_viewer_error_permission_expired, Toast.LENGTH_LONG).show()
+            return
+        }
+        val uri = resolveShareableUri() ?: return
+        val canGrantWrite = runCatching {
+            checkUriPermission(
+                uri,
+                Process.myPid(),
+                Process.myUid(),
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+        val grantFlags = if (canGrantWrite) {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        } else {
+            Intent.FLAG_GRANT_READ_URI_PERMISSION
+        }
         val viewIntent = Intent(Intent.ACTION_VIEW)
             .setDataAndType(uri, "application/pdf")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            .addFlags(grantFlags)
         val chooser = Intent.createChooser(
             viewIntent,
             getString(R.string.pdf_viewer_action_open_with)
@@ -1441,10 +1535,14 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val input = if (src.cachedFile != null && src.cachedFile.exists()) {
-                        FileInputStream(src.cachedFile)
-                    } else {
-                        contentResolver.openInputStream(src.originalUri)
+                    val localFile = src.displayPath
+                        ?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
+                        ?.let(::File)
+                        ?.takeIf { it.isFile && it.canRead() }
+                    val input = when {
+                        src.cachedFile != null && src.cachedFile.exists() -> FileInputStream(src.cachedFile)
+                        localFile != null -> FileInputStream(localFile)
+                        else -> contentResolver.openInputStream(src.originalUri)
                     } ?: throw IllegalStateException("Cannot read PDF")
                     input.use { i ->
                         val output = contentResolver.openOutputStream(destUri)
@@ -1478,6 +1576,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             documentName = src.displayName,
             pageCount = eng.pageCount,
             cachedFile = src.cachedFile,
+            localFilePath = src.displayPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) },
             sourceUri = src.originalUri
         )
         printManager.print(src.displayName, adapter, null)
@@ -1500,21 +1599,21 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         if (engine == null) return
         val src = loadedSource
         val appCtx = applicationContext
+        val intentName = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME) } catch (_: Throwable) { null }
+        val intentPath = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
+        val intentSize = try { intent?.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) ?: -1L } catch (_: Throwable) { -1L }
         val state = PdfReadingState(
             lastPageIndex = currentPageIndex,
             displayMode = currentDisplayMode,
             coverPage = currentCoverPage,
-            displayName = src?.displayName?.takeIf { it.isNotBlank() }
-                ?: intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME),
-            displayPath = src?.displayPath
-                ?: intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH),
+            displayName = src?.displayName?.takeIf { it.isNotBlank() } ?: intentName,
+            displayPath = src?.displayPath ?: intentPath,
             uriString = (src?.originalUri ?: sourceUri ?: intent?.data)?.toString(),
-            fileSize = src?.fileSize
-                ?: (intent?.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) ?: -1L)
+            fileSize = src?.fileSize ?: intentSize
         )
-        stateIoExecutor.execute {
-            PdfReadingStateStore.save(appCtx, key, state)
-        }
+        val toSupersede = supersedeStateKey
+        supersedeStateKey = null
+        PdfReadingStateStore.saveAsync(appCtx, key, state, supersedeKey = toSupersede)
     }
 
     private fun triggerHaptic(constant: Int) {
@@ -1526,6 +1625,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private fun startActivitySafe(intent: Intent) {
         try {
             startActivity(intent)
+        } catch (_: SecurityException) {
+            AppLogStore.logActivity(this, "PDF", "Expired or denied URI permission for external action")
+            Toast.makeText(
+                this,
+                R.string.pdf_viewer_error_permission_expired,
+                Toast.LENGTH_LONG
+            ).show()
         } catch (e: Exception) {
             Toast.makeText(
                 this,
@@ -1545,10 +1651,4 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     // endregion
-
-    companion object {
-        private val stateIoExecutor = Executors.newSingleThreadExecutor { r ->
-            Thread(r, "PdfStateWriter").apply { isDaemon = true }
-        }
-    }
 }

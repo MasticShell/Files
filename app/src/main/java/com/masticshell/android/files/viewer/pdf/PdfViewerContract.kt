@@ -13,6 +13,7 @@ import android.net.Uri
 import androidx.preference.PreferenceManager
 import org.json.JSONObject
 import java.io.File
+import java.io.RandomAccessFile
 
 /**
  * Lightweight contract shared with the main process.
@@ -25,11 +26,41 @@ object PdfViewerContract {
     const val EXTRA_DISPLAY_NAME = "com.masticshell.android.files.pdf.extra.DISPLAY_NAME"
     const val EXTRA_DISPLAY_PATH = "com.masticshell.android.files.pdf.extra.DISPLAY_PATH"
     const val EXTRA_FILE_SIZE = "com.masticshell.android.files.pdf.extra.FILE_SIZE"
+    const val EXTRA_FALLBACK_STATE_KEY = "com.masticshell.android.files.pdf.extra.FALLBACK_STATE_KEY"
 
     private const val STATE_FILE_NAME = "pdf_viewer_state.json"
+    private const val STATE_LOCK_FILE_NAME = "pdf_viewer_state.lock"
     private const val CONFIG_FILE_NAME = "pdf_viewer_config.json"
 
+    private val stateLockMonitor = Any()
+
     fun stateFile(context: Context): File = File(context.noBackupFilesDir, STATE_FILE_NAME)
+
+    fun stateLockFile(context: Context): File = File(context.noBackupFilesDir, STATE_LOCK_FILE_NAME)
+
+    /**
+     * Serializes access to [stateFile] both within the current JVM process (avoiding
+     * OverlappingFileLockException) and across processes (:pdf_viewer vs main process Settings).
+     */
+    internal inline fun <T> withStateFileLock(context: Context, block: () -> T): T =
+        synchronized(stateLockMonitor) {
+            val lockFile = stateLockFile(context)
+            var raf: RandomAccessFile? = null
+            var lock: java.nio.channels.FileLock? = null
+            try {
+                lockFile.parentFile?.mkdirs()
+                raf = RandomAccessFile(lockFile, "rw")
+                lock = raf.channel.lock()
+            } catch (_: Exception) {
+                // Fall back to in-process lock if filesystem locking is unavailable.
+            }
+            try {
+                block()
+            } finally {
+                try { lock?.release() } catch (_: Exception) {}
+                try { raf?.close() } catch (_: Exception) {}
+            }
+        }
 
     fun configFile(context: Context): File = File(context.noBackupFilesDir, CONFIG_FILE_NAME)
 
@@ -44,10 +75,7 @@ object PdfViewerContract {
         return Intent(Intent.ACTION_VIEW)
             .setComponent(ComponentName(context.packageName, ACTIVITY_CLASS_NAME))
             .setDataAndType(uri, "application/pdf")
-            .addFlags(
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             .apply {
                 if (!displayName.isNullOrBlank()) putExtra(EXTRA_DISPLAY_NAME, displayName)
                 if (!displayPath.isNullOrBlank()) putExtra(EXTRA_DISPLAY_PATH, displayPath)
@@ -83,9 +111,9 @@ object PdfViewerContract {
         }
     }
 
-    fun clearReadingHistory(context: Context): Boolean {
+    fun clearReadingHistory(context: Context): Boolean = withStateFileLock(context) {
         val file = stateFile(context)
-        return !file.exists() || file.delete()
+        !file.exists() || file.delete()
     }
 
     fun setLauncherIconEnabled(context: Context, enabled: Boolean) {

@@ -279,12 +279,19 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             .setMessage(R.string.settings_pdf_viewer_clear_history_message)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.settings_pdf_viewer_clear_history_confirm) { _, _ ->
-                PdfViewerContract.clearReadingHistory(ctx)
-                Toast.makeText(
-                    ctx,
-                    R.string.settings_pdf_viewer_clear_history_done,
-                    Toast.LENGTH_SHORT
-                ).show()
+                val appCtx = ctx.applicationContext
+                viewLifecycleOwner.lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        PdfViewerContract.clearReadingHistory(appCtx)
+                    }
+                    if (isAdded) {
+                        Toast.makeText(
+                            requireContext(),
+                            R.string.settings_pdf_viewer_clear_history_done,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
             }
             .show()
     }

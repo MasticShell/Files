@@ -236,6 +236,13 @@ object PdfSourceLoader {
     }
 
     private fun probeDirectRegularFileSize(context: Context, uri: Uri): Long {
+        val ownAuthority = "${context.packageName}.file_provider"
+        // Skip opening remote (SMB/SFTP/FTP/WebDAV/archive) own-FileProvider URIs twice.
+        if (uri.scheme == "content" && uri.authority == ownAuthority &&
+            PdfLauncherLogic.extractLocalFilePath(uri.toString(), ownAuthority) == null
+        ) {
+            return -1L
+        }
         return try {
             openPfd(context, uri).use { pfd ->
                 val fd = pfd.fileDescriptor
@@ -244,18 +251,10 @@ object PdfSourceLoader {
                     return -1L
                 }
                 Os.lseek(fd, 0L, OsConstants.SEEK_CUR)
-                if (uri.scheme == "content" && uri.authority?.endsWith(".file_provider") == true) {
-                    val rawPath = uri.path.orEmpty()
-                    val decodedOnce = Uri.decode(rawPath).trimStart('/')
-                    val decodedTwice = Uri.decode(decodedOnce).trimStart('/')
-                    if (!decodedOnce.startsWith("file://", ignoreCase = true) &&
-                        !decodedTwice.startsWith("file://", ignoreCase = true)
-                    ) {
-                        return -1L
-                    }
-                }
                 stat.st_size
             }
+        } catch (e: SecurityException) {
+            throw e
         } catch (_: Exception) {
             -1L
         }
