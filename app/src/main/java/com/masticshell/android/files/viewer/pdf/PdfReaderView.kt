@@ -136,6 +136,7 @@ class PdfReaderView @JvmOverloads constructor(
     private var scrollYf = 0f
     private var currentPageIndex = 0
     private var pendingInitialPage: Int? = null
+    private var pendingViewportSnapshot: PdfViewportSnapshot? = null
 
     private var gestureState: GestureState = GestureState.IDLE
     private var userInteracting = false
@@ -589,12 +590,31 @@ class PdfReaderView @JvmOverloads constructor(
         }
     }
 
+    fun captureViewportSnapshot(): PdfViewportSnapshot? {
+        val eng = engine ?: return null
+        val page = currentPageIndex.coerceIn(0, (eng.pageCount - 1).coerceAtLeast(0))
+        val anchor = captureCurrentAnchor()
+        return PdfViewportSnapshot(
+            anchor = anchor,
+            pageIndex = page,
+            displayMode = displayMode,
+            coverPage = coverPage,
+            rotationDeg = rotationDeg,
+            zoom = zoom,
+            scrollX = scrollXf,
+            scrollY = scrollYf,
+            viewportWidth = width,
+            viewportHeight = height
+        )
+    }
+
     fun bind(
         engine: PdfDocumentEngine,
         scope: CoroutineScope,
         mode: PdfDisplayMode,
         coverPage: Boolean,
-        initialPage: Int
+        initialPage: Int,
+        initialViewport: PdfViewportSnapshot? = null
     ) {
         cancelAllJobs()
         releaseAllTileBoards()
@@ -604,9 +624,9 @@ class PdfReaderView @JvmOverloads constructor(
         renderRetryScheduled = false
         this.engine = engine
         this.scope = scope
-        this.displayMode = mode
-        this.coverPage = coverPage
-        this.rotationDeg = 0
+        this.displayMode = initialViewport?.displayMode ?: mode
+        this.coverPage = initialViewport?.coverPage ?: coverPage
+        this.rotationDeg = initialViewport?.rotationDeg ?: 0
         this.zoom = PdfViewportMath.FIT_ZOOM
         this.scrollXf = 0f
         this.scrollYf = 0f
@@ -614,20 +634,57 @@ class PdfReaderView @JvmOverloads constructor(
         this.scrollerOffsetY = 0f
         this.zoomAnimOffsetY = 0f
         this.gestureState = GestureState.IDLE
-        this.currentPageIndex = initialPage.coerceIn(0, engine.pageCount - 1)
-        this.pendingInitialPage = this.currentPageIndex
+        val startPage = (initialViewport?.pageIndex ?: initialPage).coerceIn(0, engine.pageCount - 1)
+        this.currentPageIndex = startPage
+        this.pendingInitialPage = startPage
+        this.pendingViewportSnapshot = initialViewport
         this.searchMatchesByPage = emptyMap()
         this.activeMatch = null
         this.textSelection = null
 
         if (width > 0 && height > 0) {
             rebuildLayout()
-            val target = pendingInitialPage ?: 0
-            pendingInitialPage = null
-            jumpToPage(target, notifyUserScroll = false)
+            applyInitialViewportOrPage()
         }
         startBackgroundPageMeasurement(engine, scope)
         invalidate()
+    }
+
+    private fun applyInitialViewportOrPage() {
+        val eng = engine ?: return
+        val snap = pendingViewportSnapshot
+        val target = pendingInitialPage ?: currentPageIndex
+        pendingViewportSnapshot = null
+        pendingInitialPage = null
+        if (snap != null) {
+            val sameDims = snap.viewportWidth == width && snap.viewportHeight == height && width > 0 && height > 0
+            if (sameDims) {
+                zoom = snap.zoom.coerceIn(minZoom, maxZoom)
+                scrollXf = snap.scrollX
+                scrollYf = snap.scrollY
+                clampScroll()
+                currentPageIndex = snap.pageIndex.coerceIn(0, eng.pageCount - 1)
+                listener?.onPageChanged(currentPageIndex, eng.pageCount, computeScrollFraction(), false)
+                requestVisiblePages()
+                scheduleTileRender(debounceMs = 50L)
+                invalidate()
+                return
+            }
+            if (snap.anchor != null) {
+                restoreAnchor(snap.anchor)
+                if (!isVerticalScrollMode && zoom <= 1.02f) {
+                    scrollXf = spreadScrollX(spreadIndexForPage(snap.anchor.pageIndex))
+                    clampScroll()
+                }
+                currentPageIndex = snap.anchor.pageIndex.coerceIn(0, eng.pageCount - 1)
+                listener?.onPageChanged(currentPageIndex, eng.pageCount, computeScrollFraction(), false)
+                requestVisiblePages()
+                scheduleTileRender(debounceMs = 50L)
+                invalidate()
+                return
+            }
+        }
+        jumpToPage(target, notifyUserScroll = false)
     }
 
     fun setDisplayMode(mode: PdfDisplayMode, coverPage: Boolean) {
@@ -805,8 +862,11 @@ class PdfReaderView @JvmOverloads constructor(
         }
     }
 
+    fun isBoundTo(target: PdfDocumentEngine): Boolean = engine === target && !target.isClosed
+
     fun onResumeVisible() {
-        if (engine == null || width <= 0 || height <= 0 || pageDocRects.isEmpty()) return
+        val eng = engine ?: return
+        if (eng.isClosed || width <= 0 || height <= 0 || pageDocRects.isEmpty()) return
         requestVisiblePages()
         scheduleTileRender(debounceMs = 50L)
         invalidate()
@@ -830,13 +890,23 @@ class PdfReaderView @JvmOverloads constructor(
         failedPageRetries.clear()
         lastVisiblePages = emptySet()
         renderRetryScheduled = false
+        pageDocRects = emptyArray()
+        searchMatchesByPage = emptyMap()
+        activeMatch = null
+        pendingInitialPage = null
+        pendingViewportSnapshot = null
         textSelection = null
         draggingHandle = DragHandle.NONE
         selectionAnchorPoint = null
         activeSelectionPointerId = MotionEvent.INVALID_POINTER_ID
         ignoringSystemEdgeGesture = false
+        edgeTop.finish()
+        edgeBottom.finish()
+        edgeLeft.finish()
+        edgeRight.finish()
         engine = null
         scope = null
+        invalidate()
     }
 
     private fun cancelAllJobs() {
@@ -903,13 +973,12 @@ class PdfReaderView @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         if (w <= 0 || h <= 0 || engine == null) return
 
-        val isFirstLayout = pendingInitialPage != null || oldw <= 0 || oldh <= 0 || pageDocRects.isEmpty()
+        val isFirstLayout = pendingInitialPage != null || pendingViewportSnapshot != null ||
+            oldw <= 0 || oldh <= 0 || pageDocRects.isEmpty()
         if (isFirstLayout) {
-            val keepPage = pendingInitialPage ?: currentPageIndex
-            pendingInitialPage = null
             releaseAllTileBoards()
             rebuildLayout()
-            jumpToPage(keepPage, notifyUserScroll = false)
+            applyInitialViewportOrPage()
             return
         }
 
@@ -1217,7 +1286,7 @@ class PdfReaderView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val eng = engine ?: return
-        if (pageDocRects.isEmpty() || width == 0 || height == 0) return
+        if (eng.isClosed || pageDocRects.isEmpty() || width == 0 || height == 0) return
 
         val vw = width.toFloat()
         val vh = height.toFloat()

@@ -2341,15 +2341,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             (rule == DefaultAppRule.BuiltIn ||
                 (rule == DefaultAppRule.Default && Settings.USE_BUILT_IN_PDF_VIEWER.valueCompat))
         if (useBuiltInPdf) {
-            val intent = com.masticshell.android.files.viewer.pdf.PdfViewerContract
-                .createLaunchIntent(
-                    context = ctx,
-                    uri = path.fileProviderUri,
-                    displayName = file.name,
-                    displayPath = path.toUserFriendlyString(),
-                    fileSize = file.attributes.size()
-                )
-            startActivitySafe(intent)
+            com.masticshell.android.files.viewer.pdf.PdfViewerContract.launchOrFocus(
+                activity = requireActivity(),
+                uri = path.fileProviderUri,
+                displayName = file.name,
+                displayPath = path.toUserFriendlyString(),
+                fileSize = file.attributes.size(),
+                onLaunch = { startActivitySafe(it) }
+            )
             return
         }
         val effectiveChooser = withChooser || rule == DefaultAppRule.AlwaysAsk
@@ -2361,9 +2360,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .apply {
                 if (mimeType != MimeType.PDF) {
                     extraPath = path
-                }
-                if (isTextLike) {
-                    putExtra(TextEditorContract.EXTRA_RETURN_TO_FILES, true)
                 }
                 maybeAddImageViewerActivityExtras(this, path, mimeType)
                 when (rule) {
@@ -2416,6 +2412,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     it
                 }
             }
+        if (!effectiveChooser &&
+            intent.component?.className == TextEditorActivity::class.java.name
+        ) {
+            TextEditorContract.launchOrFocusIntent(
+                activity = requireActivity(),
+                intent = intent,
+                onLaunch = { startActivitySafe(it) }
+            )
+            return
+        }
         startActivitySafe(intent)
     }
 

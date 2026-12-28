@@ -173,6 +173,12 @@
             android:dependency="@string/pref_key_use_built_in_pdf_viewer" />
 
         <SwitchPreferenceCompat
+            android:key="@string/pref_key_pdf_open_in_new_window"
+            android:title="@string/settings_pdf_open_in_new_window_title"
+            android:summary="@string/settings_pdf_open_in_new_window_summary"
+            android:defaultValue="@bool/pref_default_value_pdf_open_in_new_window" />
+
+        <SwitchPreferenceCompat
             android:key="@string/pref_key_pdf_launcher_icon"
             android:title="@string/settings_pdf_launcher_icon_title"
             android:summary="@string/settings_pdf_launcher_icon_summary"
@@ -185,6 +191,12 @@
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/settings_text_editor_title">
+
+        <SwitchPreferenceCompat
+            android:key="@string/pref_key_text_editor_open_in_new_window"
+            android:title="@string/settings_text_editor_open_in_new_window_title"
+            android:summary="@string/settings_text_editor_open_in_new_window_summary"
+            android:defaultValue="@bool/pref_default_value_text_editor_open_in_new_window" />
 
         <SwitchPreferenceCompat
             android:key="@string/pref_key_text_editor_launcher_icon"

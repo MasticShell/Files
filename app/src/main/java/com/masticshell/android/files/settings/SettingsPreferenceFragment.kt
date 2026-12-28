@@ -239,6 +239,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         Settings.BLACK_NIGHT_MODE.observe(viewLifecycleOwner, this::onBlackNightModeChanged)
         Settings.PDF_VIEWER_SECURE_SCREEN.observe(viewLifecycleOwner, this::onPdfPrefChanged)
         Settings.PDF_VIEWER_HAPTIC_FEEDBACK.observe(viewLifecycleOwner, this::onPdfPrefChanged)
+        Settings.PDF_OPEN_IN_NEW_WINDOW.observe(viewLifecycleOwner, this::onPdfPrefChanged)
     }
 
     private fun onThemeColorChanged(themeColor: ThemeColor) {

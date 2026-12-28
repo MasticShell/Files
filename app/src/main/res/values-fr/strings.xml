@@ -621,7 +621,7 @@
     <string name="text_editor_save_as">Enregistrer sous…</string>
     <string name="text_editor_title_format">%1$s</string>
     <string name="text_editor_title_changed_format">*%1$s</string>
-    <string name="text_editor_save_success">Sauvegarder</string>
+    <string name="text_editor_save_success">Enregistré</string>
     <string name="text_editor_reload_message">Êtes-vous sûr de vouloir recharger ? Les modifications non enregistrées apportées à ce document seront perdues.</string>
     <string name="text_editor_encoding">Encodage</string>
     <string name="text_editor_close_message">Êtes-vous sûr de vouloir rejeter les modifications non enregistrées apportées à ce document ?</string>
@@ -1063,4 +1063,35 @@
     <string name="about_sub_apps_title">Sous-applications</string>
     <string name="about_sub_app_pdf_title">PDF</string>
     <string name="about_sub_app_editor_title">Éditeur</string>
+
+    <!-- v1.3.0 : Onglets Lecteur PDF & Éditeur de texte -->
+    <string name="settings_pdf_open_in_new_window_title">Ouvrir dans une nouvelle fenêtre</string>
+    <string name="settings_pdf_open_in_new_window_summary">Ouvrir chaque PDF dans une fenêtre indépendante au lieu d’un nouvel onglet</string>
+    <string name="settings_text_editor_open_in_new_window_title">Ouvrir dans une nouvelle fenêtre</string>
+    <string name="settings_text_editor_open_in_new_window_summary">Ouvrir chaque fichier texte dans une fenêtre indépendante au lieu d’un nouvel onglet</string>
+    <string name="doc_tab_open_in_new_window">Ouvrir dans une fenêtre indépendante</string>
+    <string name="doc_tab_reintegrate_primary">Réintégrer dans la fenêtre principale</string>
+    <string name="doc_tab_close_this">Fermer cet onglet</string>
+    <string name="doc_tab_close_others">Fermer les autres onglets</string>
+    <string name="doc_tab_promoted_primary">Cette fenêtre est devenue la fenêtre principale</string>
+    <string name="text_editor_new_tab_title">Nouvel onglet</string>
+    <string name="text_editor_new_blank_file">Nouveau fichier vierge</string>
+    <string name="text_editor_open_existing_file">Ouvrir un fichier existant</string>
+    <string name="text_editor_modified_badge">Modifié</string>
+    <string name="text_editor_unsaved_changes_file_message">« %1$s » contient des modifications non enregistrées. Enregistrer avant de fermer ?</string>
+    <string name="text_editor_reload_file_message">Recharger « %1$s » et ignorer les modifications non enregistrées ?</string>
+    <string name="text_editor_close_others_dirty_title">Modifications non enregistrées</string>
+    <string name="text_editor_close_others_dirty_message">%1$d autre(s) onglet(s) contiennent des modifications non enregistrées.</string>
+    <string name="text_editor_close_others_clean_only">Fermer uniquement les enregistrés</string>
+    <string name="text_editor_close_others_discard_all">Ignorer et tout fermer</string>
+    <string name="text_editor_tab_saving_wait">Enregistrement en cours…</string>
+    <string name="text_editor_save_as_conflict_writing">Ce fichier est en cours d’enregistrement dans un autre onglet</string>
+    <string name="text_editor_save_as_conflict_dirty_title">Fichier déjà ouvert</string>
+    <string name="text_editor_save_as_conflict_dirty_message">« %1$s » est déjà ouvert avec des modifications non enregistrées. L’écraser et fermer l’autre onglet ?</string>
+    <string name="text_editor_save_as_conflict_replace">Écraser</string>
+    <string name="pdf_viewer_password_locked_hint">Ce PDF est protégé par mot de passe</string>
+    <string name="pdf_viewer_password_unlock_button">Déverrouiller</string>
+    <string name="session_restore_pill_message">Restaurer %1$d onglets précédents ?</string>
+    <string name="session_restore_action">Restaurer</string>
+    <string name="session_restore_dismiss">Ignorer</string>
 </resources>

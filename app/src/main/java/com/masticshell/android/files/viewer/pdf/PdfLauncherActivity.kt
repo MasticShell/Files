@@ -44,6 +44,11 @@ import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.PdfLauncherActivityBinding
 import com.masticshell.android.files.databinding.PdfLauncherItemBinding
 import com.masticshell.android.files.logging.AppLogStore
+import com.masticshell.android.files.viewer.DocumentTabLogic
+import com.masticshell.android.files.viewer.DocumentTaskKeyLogic
+import com.masticshell.android.files.viewer.DocumentTaskRouter
+import com.masticshell.android.files.viewer.DocumentViewerFamily
+import com.masticshell.android.files.viewer.MultiTabRouteDecision
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -77,6 +82,8 @@ class PdfLauncherActivity : AppCompatActivity() {
     private var searchOpen = false
     private var query = ""
     private var loadJob: Job? = null
+    private var restoreCheckJob: Job? = null
+    private var pendingRestoreCount = 0
 
     private lateinit var searchBackCallback: OnBackPressedCallback
 
@@ -161,6 +168,8 @@ class PdfLauncherActivity : AppCompatActivity() {
             openBuiltInFilesPicker()
         }
 
+        setupSessionRestorePill()
+
         binding.searchButton.setOnClickListener {
             toggleSearch(!searchOpen)
         }
@@ -177,13 +186,93 @@ class PdfLauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
+        if (runtimeConfig.isSecureScreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
         loadPdfLists()
+        refreshSessionRestorePill()
     }
 
     override fun onDestroy() {
         loadJob?.cancel()
         loadJob = null
+        restoreCheckJob?.cancel()
+        restoreCheckJob = null
         super.onDestroy()
+    }
+
+    private fun setupSessionRestorePill() {
+        val pill = binding.sessionRestorePillInclude
+        pill.sessionRestoreIcon.setImageResource(R.drawable.document_icon_white_24dp)
+        pill.sessionRestorePositiveButton.setOnClickListener {
+            hideRestorePillUi(clearPendingCount = true)
+            startActivity(PdfViewerContract.createRestoreSessionIntent(this))
+        }
+        pill.sessionRestoreNegativeButton.setOnClickListener {
+            hideRestorePillUi(clearPendingCount = true)
+            PdfTabSessionStore.clearSessionAsync(this)
+        }
+    }
+
+    private fun refreshSessionRestorePill() {
+        restoreCheckJob?.cancel()
+        restoreCheckJob = lifecycleScope.launch {
+            val hasAnyLive = DocumentTaskRouter.hasAnyLiveViewerTask(
+                this@PdfLauncherActivity,
+                DocumentViewerFamily.PDF
+            )
+            if (hasAnyLive) {
+                hideRestorePillUi(clearPendingCount = true)
+                return@launch
+            }
+            val session = withContext(Dispatchers.IO) {
+                PdfTabSessionStore.loadValidatedSession(this@PdfLauncherActivity)
+            }
+            if (isDestroyed || isFinishing) return@launch
+            val plan = DocumentTabLogic.evaluateRestoreSession(
+                hasAnyViewerTaskInRecents = DocumentTaskRouter.hasAnyLiveViewerTask(
+                    this@PdfLauncherActivity,
+                    DocumentViewerFamily.PDF
+                ),
+                validCanonicalKeys = session?.entries?.map { it.canonicalKey }.orEmpty(),
+                savedActiveCanonicalKey = session?.activeCanonicalKey,
+                savedActiveIndex = session?.activeIndex ?: 0
+            )
+            if (plan.shouldShowPill) {
+                pendingRestoreCount = plan.validCount
+                updateRestorePillVisibility()
+            } else {
+                hideRestorePillUi(clearPendingCount = true)
+            }
+        }
+    }
+
+    private fun updateRestorePillVisibility() {
+        val pill = binding.sessionRestorePillInclude.sessionRestorePill
+        val show = pendingRestoreCount >= 2 && !searchOpen
+        if (show) {
+            binding.sessionRestorePillInclude.sessionRestoreMessage.text =
+                getString(R.string.session_restore_pill_message, pendingRestoreCount)
+        }
+        pill.isVisible = show
+        val d = resources.displayMetrics.density
+        val bottomPad = ((if (show) 168f else 96f) * d).toInt()
+        binding.recyclerView.setPadding(
+            binding.recyclerView.paddingLeft,
+            binding.recyclerView.paddingTop,
+            binding.recyclerView.paddingRight,
+            bottomPad
+        )
+    }
+
+    private fun hideRestorePillUi(clearPendingCount: Boolean) {
+        if (clearPendingCount) pendingRestoreCount = 0
+        if (this::binding.isInitialized) {
+            updateRestorePillVisibility()
+        }
     }
 
     private fun openBuiltInFilesPicker() {
@@ -220,6 +309,7 @@ class PdfLauncherActivity : AppCompatActivity() {
             imm?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
             renderFiltered()
         }
+        updateRestorePillVisibility()
     }
 
     private fun loadPdfLists() {
@@ -549,6 +639,7 @@ class PdfLauncherActivity : AppCompatActivity() {
         fallbackStateKey: String?,
         sourceEntry: PdfEntry? = null
     ) {
+        var canonicalUri = uri
         if (displayPath != null && PdfLauncherLogic.isLocalPosixPath(displayPath)) {
             val localFile = File(displayPath)
             if (!localFile.isFile || localFile.length() <= 0L) {
@@ -561,32 +652,55 @@ class PdfLauncherActivity : AppCompatActivity() {
                 removeEntryFromLists(sourceEntry, displayPath)
                 return
             }
-        }
-        fun buildViewIntent(u: Uri): Intent = Intent(Intent.ACTION_VIEW)
-            .setClass(this, PdfViewerActivity::class.java)
-            .setDataAndType(u, "application/pdf")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .apply {
-                if (!displayName.isNullOrBlank()) {
-                    putExtra(PdfViewerContract.EXTRA_DISPLAY_NAME, displayName)
-                }
-                if (!displayPath.isNullOrBlank()) {
-                    putExtra(PdfViewerContract.EXTRA_DISPLAY_PATH, displayPath)
-                }
-                if (fileSize >= 0L) {
-                    putExtra(PdfViewerContract.EXTRA_FILE_SIZE, fileSize)
-                }
-                if (!fallbackStateKey.isNullOrBlank()) {
-                    putExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY, fallbackStateKey)
-                }
+            // Use canonical own-FileProvider URI for readable local PDFs so Android's
+            // documentLaunchMode="intoExisting" matches FileListFragment's URI byte-for-byte
+            // (never wakes main process because PdfSourceLoader opens displayPath via POSIX).
+            if (localFile.canRead()) {
+                val normalizedPath = DocumentTaskKeyLogic.normalizeLocalPosixPath(
+                    localFile.absolutePath,
+                    DocumentTaskRouter.primaryRoot()
+                )
+                canonicalUri = Uri.parse(
+                    PdfLauncherLogic.buildFileProviderUriString(normalizedPath, ownAuthority)
+                )
             }
+        }
+        // Reload config fresh so toggles made in Files -> Settings take effect immediately.
+        runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
+        hideRestorePillUi(clearPendingCount = true)
+        val identity = DocumentTaskRouter.computeIdentity(
+            context = this,
+            uri = canonicalUri,
+            displayPath = displayPath
+        )
+        val decision = DocumentTaskRouter.decideRoute(
+            context = this,
+            family = DocumentViewerFamily.PDF,
+            identity = identity,
+            fallbackStateKey = fallbackStateKey,
+            isDraft = false,
+            openInNewWindow = runtimeConfig.openInNewWindow
+        )
+        if (decision !is MultiTabRouteDecision.FocusExistingTab) {
+            PdfTabSessionStore.clearSessionIfNoLivePrimaryAsync(this)
+        }
+        fun buildViewIntent(u: Uri): Intent = PdfViewerContract.buildRoutedIntent(
+            context = this,
+            decision = decision,
+            uri = u,
+            displayName = displayName,
+            effectiveDisplayPath = displayPath ?: identity.localPosixPath,
+            fileSize = fileSize,
+            fallbackStateKey = fallbackStateKey,
+            canonicalKey = identity.canonicalKey
+        )
         try {
-            startActivity(buildViewIntent(uri))
+            startActivity(buildViewIntent(canonicalUri))
         } catch (_: SecurityException) {
             // If a local file still exists on disk but its MediaStore URI changed/expired, retry
             // seamlessly with our own FileProvider URI.
             if (displayPath != null && PdfLauncherLogic.isLocalPosixPath(displayPath) &&
-                uri.authority != ownAuthority && File(displayPath).isFile
+                canonicalUri.authority != ownAuthority && File(displayPath).isFile
             ) {
                 val fpUri = Uri.parse(
                     PdfLauncherLogic.buildFileProviderUriString(displayPath, ownAuthority)

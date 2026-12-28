@@ -21,7 +21,8 @@ data class PdfViewerRuntimeConfig(
     val nightModeIndex: Int = 0,
     val isBlackNightMode: Boolean = false,
     val isSecureScreen: Boolean = false,
-    val isHapticFeedbackEnabled: Boolean = true
+    val isHapticFeedbackEnabled: Boolean = true,
+    val openInNewWindow: Boolean = false
 )
 
 /**
@@ -41,7 +42,8 @@ object PdfViewerThemeHelper {
                     nightModeIndex = json.optString("night_mode", "0").toIntOrNull() ?: 0,
                     isBlackNightMode = json.optBoolean("black_night_mode", false),
                     isSecureScreen = json.optBoolean("secure_screen", false),
-                    isHapticFeedbackEnabled = json.optBoolean("haptic_feedback", true)
+                    isHapticFeedbackEnabled = json.optBoolean("haptic_feedback", true),
+                    openInNewWindow = json.optBoolean("open_in_new_window", false)
                 )
             } catch (_: Exception) {
                 // Fall back to SharedPreferences below.
@@ -56,7 +58,8 @@ object PdfViewerThemeHelper {
                 nightModeIndex = prefs.getString("key_night_mode", "0")?.toIntOrNull() ?: 0,
                 isBlackNightMode = prefs.getBoolean("key_black_night_mode", false),
                 isSecureScreen = prefs.getBoolean("key_pdf_viewer_secure_screen", false),
-                isHapticFeedbackEnabled = prefs.getBoolean("key_pdf_viewer_haptic_feedback", true)
+                isHapticFeedbackEnabled = prefs.getBoolean("key_pdf_viewer_haptic_feedback", true),
+                openInNewWindow = prefs.getBoolean("key_pdf_open_in_new_window", false)
             )
         } catch (_: Exception) {
             PdfViewerRuntimeConfig()

@@ -55,6 +55,12 @@ object PdfSourceLoader {
         Thread(r, "PdfCacheCleanup").apply { isDaemon = true }
     }
 
+    internal fun registerActiveCachePath(path: String) {
+        if (path.isNotBlank()) {
+            activeCachePaths.add(path)
+        }
+    }
+
     internal fun unmarkActiveCacheFile(file: File) {
         activeCachePaths.remove(file.absolutePath)
     }
@@ -91,7 +97,8 @@ object PdfSourceLoader {
         resultSlot: AtomicReference<LoadedPdfSource?>? = null,
         onProgress: (bytesRead: Long, totalBytes: Long) -> Unit
     ): LoadedPdfSource = withContext(Dispatchers.IO) {
-        cleanupStaleCacheFiles(context)
+        val appCtx = context.applicationContext ?: context
+        cleanupStaleCacheFiles(appCtx)
 
         var displayName = extraDisplayName?.takeIf { it.isNotBlank() }
         var fileSize = extraFileSize
@@ -118,7 +125,7 @@ object PdfSourceLoader {
 
         if (uri.scheme == "content" && (displayName == null || fileSize < 0L)) {
             try {
-                context.contentResolver.query(
+                appCtx.contentResolver.query(
                     uri,
                     arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
                     null,
@@ -154,7 +161,7 @@ object PdfSourceLoader {
             ?: "document.pdf"
 
         // Fast path: direct seekable regular file descriptor (local disk, zero copy, single stat).
-        val directStatSize = probeDirectRegularFileSize(context, uri)
+        val directStatSize = probeDirectRegularFileSize(appCtx, uri)
         if (directStatSize > 0L) {
             return@withContext LoadedPdfSource(
                 originalUri = uri,
@@ -163,13 +170,13 @@ object PdfSourceLoader {
                 fileSize = if (fileSize > 0L) fileSize else directStatSize,
                 cachedFile = null,
                 pfdProvider = {
-                    openPfd(context, uri)
+                    openPfd(appCtx, uri)
                 }
             )
         }
 
         // Streaming path: SMB, SFTP, FTP, WebDAV, FUSE proxy FDs, pipes, external streams.
-        val cacheDir = File(context.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
+        val cacheDir = File(appCtx.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
         if (fileSize > 0L) {
             val usable = cacheDir.usableSpace
             if (usable > 0L && (usable <= MIN_FREE_HEADROOM_BYTES || fileSize > usable - MIN_FREE_HEADROOM_BYTES)) {
@@ -179,7 +186,7 @@ object PdfSourceLoader {
         val tempFile = File(cacheDir, "${UUID.randomUUID()}.pdf")
         activeCachePaths.add(tempFile.absolutePath)
         try {
-            val input = context.contentResolver.openInputStream(uri)
+            val input = appCtx.contentResolver.openInputStream(uri)
                 ?: throw IOException("Unable to open PDF input stream")
             var totalCopied = 0L
             var lastProgressMs = 0L
@@ -219,6 +226,65 @@ object PdfSourceLoader {
                     ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
                 }
             ).also { resultSlot?.set(it) }
+        } catch (t: Throwable) {
+            activeCachePaths.remove(tempFile.absolutePath)
+            tempFile.delete()
+            throw t
+        }
+    }
+
+    /**
+     * Defense-in-depth helper: copies a non-local transient content:// URI into private cache so
+     * detaching/reintegrating remains readable even if a third-party provider denies URI re-grant.
+     */
+    suspend fun copyUriToPrivateCache(
+        context: Context,
+        uri: Uri,
+        displayName: String,
+        displayPath: String?,
+        fileSize: Long
+    ): LoadedPdfSource = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext ?: context
+        val cacheDir = File(appCtx.cacheDir, CACHE_SUBDIR).apply { mkdirs() }
+        if (fileSize > 0L) {
+            val usable = cacheDir.usableSpace
+            if (usable > 0L && (usable <= MIN_FREE_HEADROOM_BYTES || fileSize > usable - MIN_FREE_HEADROOM_BYTES)) {
+                throw IOException("Not enough free storage space to cache this PDF")
+            }
+        }
+        val tempFile = File(cacheDir, "${UUID.randomUUID()}.pdf")
+        activeCachePaths.add(tempFile.absolutePath)
+        try {
+            val input = appCtx.contentResolver.openInputStream(uri)
+                ?: throw IOException("Unable to open PDF input stream")
+            var totalCopied = 0L
+            input.use { src ->
+                FileOutputStream(tempFile).use { dst ->
+                    val buffer = ByteArray(BUFFER_SIZE)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = src.read(buffer)
+                        if (read <= 0) break
+                        dst.write(buffer, 0, read)
+                        totalCopied += read
+                    }
+                    dst.flush()
+                }
+            }
+            if (totalCopied == 0L) throw IOException("PDF file is empty")
+            if (!coroutineContext.isActive) {
+                throw CancellationException("PDF cache copy cancelled")
+            }
+            LoadedPdfSource(
+                originalUri = uri,
+                displayName = displayName,
+                displayPath = displayPath,
+                fileSize = if (fileSize > 0L) fileSize else totalCopied,
+                cachedFile = tempFile,
+                pfdProvider = {
+                    ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+                }
+            )
         } catch (t: Throwable) {
             activeCachePaths.remove(tempFile.absolutePath)
             tempFile.delete()

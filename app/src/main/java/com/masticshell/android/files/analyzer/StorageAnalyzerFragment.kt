@@ -358,14 +358,14 @@ class StorageAnalyzerFragment : Fragment() {
             (rule == DefaultAppRule.BuiltIn ||
                 (rule == DefaultAppRule.Default && Settings.USE_BUILT_IN_PDF_VIEWER.valueCompat))
         if (useBuiltInPdf) {
-            val intent = PdfViewerContract.createLaunchIntent(
-                context = ctx,
+            PdfViewerContract.launchOrFocus(
+                activity = requireActivity(),
                 uri = path.fileProviderUri,
                 displayName = item.name,
                 displayPath = item.file.absolutePath,
-                fileSize = item.sizeBytes
+                fileSize = item.sizeBytes,
+                onLaunch = { startActivitySafe(it) }
             )
-            startActivitySafe(intent)
             return
         }
         val category = DefaultAppCategory.fromMimeAndExt(mimeType, item.extension)
@@ -376,9 +376,6 @@ class StorageAnalyzerFragment : Fragment() {
             .apply {
                 if (mimeType != MimeType.PDF) {
                     extraPath = path
-                }
-                if (isTextLike) {
-                    putExtra(TextEditorContract.EXTRA_RETURN_TO_FILES, true)
                 }
                 when (rule) {
                     DefaultAppRule.BuiltIn -> {
@@ -419,6 +416,16 @@ class StorageAnalyzerFragment : Fragment() {
                 }
             }
             .let { if (rule == DefaultAppRule.AlwaysAsk) it.withChooser() else it }
+        if (rule != DefaultAppRule.AlwaysAsk &&
+            intent.component?.className == TextEditorActivity::class.java.name
+        ) {
+            TextEditorContract.launchOrFocusIntent(
+                activity = requireActivity(),
+                intent = intent,
+                onLaunch = { startActivitySafe(it) }
+            )
+            return
+        }
         startActivitySafe(intent)
     }
 

@@ -101,16 +101,18 @@ class PdfDocumentEngine private constructor(
     }
     private val dispatcher = executor.asCoroutineDispatcher()
     private val closed = AtomicBoolean(false)
+    val isClosed: Boolean get() = closed.get()
 
     private val pageSizes = initialPageSizes
 
     private data class CachedPage(val widthPx: Int, val bitmap: Bitmap)
 
     private val pageCache: LruCache<Int, CachedPage> = run {
-        // Isolated :pdf_viewer process: safely allocate up to 1/3 of heap (32–128 MB)
-        // so visible + immediate neighbor pages never thrash.
-        val maxKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 3L)
-            .coerceIn(32L * 1024L, 128L * 1024L).toInt()
+        val concurrentCount = (activeEngineCount.get() + 1).coerceAtLeast(1)
+        // Isolated :pdf_viewer process: scale per-window heap budget across open PDF windows
+        // so keeping several PDFs open in separate Recents cards does not trigger OOM.
+        val maxKb = (((Runtime.getRuntime().maxMemory() / 1024L) / 3L) / concurrentCount)
+            .coerceIn(16L * 1024L, 128L * 1024L).toInt()
         object : LruCache<Int, CachedPage>(maxKb) {
             override fun sizeOf(key: Int, value: CachedPage): Int =
                 max(1, value.bitmap.allocationByteCount / 1024)
@@ -125,6 +127,10 @@ class PdfDocumentEngine private constructor(
     }
 
     private val linkCache = LruCache<Int, PdfPageLinks>(40)
+
+    init {
+        activeEngineCount.incrementAndGet()
+    }
 
     val supportsSearch: Boolean get() = backend.supportsAdvanced
     val supportsSelection: Boolean get() = backend.supportsAdvanced
@@ -446,6 +452,7 @@ class PdfDocumentEngine private constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        activeEngineCount.updateAndGet { prev -> (prev - 1).coerceAtLeast(0) }
         executor.execute {
             try {
                 pageCache.evictAll()
@@ -795,6 +802,7 @@ class PdfDocumentEngine private constructor(
         private const val TAG = "PdfDocumentEngine"
         private const val MAX_BASE_PAGE_HEIGHT = 3200
         private const val SLOW_RENDER_LOG_MS = 1500L
+        private val activeEngineCount = java.util.concurrent.atomic.AtomicInteger(0)
 
         private fun computeSafeBaseBitmapSize(widthPx: Int, pw: Int, ph: Int): Pair<Int, Int> {
             val safeW = widthPx.coerceIn(1, MAX_BASE_PAGE_HEIGHT)

@@ -5,9 +5,10 @@
 
 package com.masticshell.android.files.filelist
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
-import java8.nio.file.Path
 import com.masticshell.android.files.app.AppActivity
 import com.masticshell.android.files.app.application
 import com.masticshell.android.files.file.MimeType
@@ -15,9 +16,23 @@ import com.masticshell.android.files.file.asMimeTypeOrNull
 import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.filejob.FileJobService
 import com.masticshell.android.files.provider.archive.isArchivePath
+import com.masticshell.android.files.provider.linux.isLinuxPath
+import com.masticshell.android.files.settings.DefaultAppCategory
+import com.masticshell.android.files.settings.DefaultAppRule
+import com.masticshell.android.files.settings.DefaultAppsStore
+import com.masticshell.android.files.settings.Settings
+import com.masticshell.android.files.util.createIntent
 import com.masticshell.android.files.util.createViewIntent
 import com.masticshell.android.files.util.extraPath
+import com.masticshell.android.files.util.putArgs
 import com.masticshell.android.files.util.startActivitySafe
+import com.masticshell.android.files.util.withChooser
+import com.masticshell.android.files.viewer.image.ImageViewerActivity
+import com.masticshell.android.files.viewer.pdf.PdfViewerContract
+import com.masticshell.android.files.viewer.text.TextEditorActivity
+import com.masticshell.android.files.viewer.text.TextEditorContract
+import com.masticshell.android.files.viewer.text.TextFileFormatHelper
+import java8.nio.file.Path
 
 class OpenFileActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -29,31 +44,92 @@ class OpenFileActivity : AppActivity() {
         if (path != null && mimeType != null) {
             openFile(path, mimeType)
         }
-        finish()
+        finishAndRemoveTask()
     }
 
     private fun openFile(path: Path, mimeType: MimeType) {
         if (path.isArchivePath) {
             FileJobService.open(path, mimeType, false, this)
-        } else if (mimeType == MimeType.PDF &&
-            com.masticshell.android.files.settings.Settings.USE_BUILT_IN_PDF_VIEWER.value
-                == true
-        ) {
-            val intent = com.masticshell.android.files.viewer.pdf.PdfViewerContract
-                .createLaunchIntent(
-                    context = this,
-                    uri = path.fileProviderUri,
-                    displayName = path.fileName?.toString()
-                )
-            startActivitySafe(intent)
-        } else {
-            val intent = path.fileProviderUri.createViewIntent(mimeType)
-                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                .apply {
-                    if (mimeType != MimeType.PDF) {
-                        extraPath = path
-                    }
+            return
+        }
+        val fileName = path.fileName?.toString().orEmpty()
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val rule = DefaultAppsStore.resolveRule(this, mimeType, ext)
+
+        val useBuiltInPdf = mimeType == MimeType.PDF &&
+            (rule == DefaultAppRule.BuiltIn ||
+                (rule == DefaultAppRule.Default && Settings.USE_BUILT_IN_PDF_VIEWER.value == true))
+        if (useBuiltInPdf) {
+            val localFile = if (path.isLinuxPath) path.toFile() else null
+            PdfViewerContract.launchOrFocus(
+                activity = this,
+                uri = path.fileProviderUri,
+                displayName = path.fileName?.toString(),
+                displayPath = localFile?.absolutePath ?: path.toUserFriendlyString(),
+                fileSize = localFile?.takeIf { it.isFile }?.length() ?: -1L,
+                onLaunch = { startActivitySafe(it) }
+            )
+            return
+        }
+
+        val effectiveChooser = rule == DefaultAppRule.AlwaysAsk
+        val category = DefaultAppCategory.fromMimeAndExt(mimeType, ext)
+        val isTextLike = category == DefaultAppCategory.TEXT ||
+            TextFileFormatHelper.isEditableTextFileName(fileName)
+        val intent = path.fileProviderUri.createViewIntent(mimeType)
+            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            .apply {
+                if (mimeType != MimeType.PDF) {
+                    extraPath = path
                 }
+                when (rule) {
+                    DefaultAppRule.BuiltIn -> {
+                        when {
+                            category == DefaultAppCategory.IMAGES ->
+                                setClass(this@OpenFileActivity, ImageViewerActivity::class.java)
+                            category == DefaultAppCategory.TEXT || isTextLike ->
+                                setClass(this@OpenFileActivity, TextEditorActivity::class.java)
+                        }
+                    }
+                    DefaultAppRule.Default -> {
+                        if (!effectiveChooser && isTextLike) {
+                            val resolved = try {
+                                @Suppress("DEPRECATION")
+                                packageManager.resolveActivity(
+                                    this,
+                                    PackageManager.MATCH_DEFAULT_ONLY
+                                )?.activityInfo
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (resolved?.packageName == packageName &&
+                                resolved.name == TextEditorActivity::class.java.name
+                            ) {
+                                setClass(this@OpenFileActivity, TextEditorActivity::class.java)
+                            }
+                        }
+                    }
+                    is DefaultAppRule.ExternalApp -> {
+                        if (DefaultAppsStore.isComponentInstalled(this@OpenFileActivity, rule)) {
+                            component = ComponentName(rule.packageName, rule.activityName)
+                        }
+                    }
+                    else -> {}
+                }
+            }
+            .let {
+                if (effectiveChooser) {
+                    it.withChooser(
+                        OpenFileAsDialogActivity::class.createIntent()
+                            .putArgs(OpenFileAsDialogFragment.Args(path))
+                    )
+                } else {
+                    it
+                }
+            }
+        if (!effectiveChooser && intent.component?.className == TextEditorActivity::class.java.name) {
+            TextEditorContract.launchOrFocusIntent(this, intent) { startActivitySafe(it) }
+        } else {
             startActivitySafe(intent)
         }
     }

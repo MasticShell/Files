@@ -46,13 +46,25 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.SimpleItemAnimator
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.PdfDisplayModeDialogBinding
 import com.masticshell.android.files.databinding.PdfTextInputDialogBinding
 import com.masticshell.android.files.databinding.PdfViewerActivityBinding
 import com.masticshell.android.files.logging.AppLogStore
+import com.masticshell.android.files.ui.Md3ActionSheetDialog
+import com.masticshell.android.files.viewer.DocumentTabBarAdapter
+import com.masticshell.android.files.viewer.DocumentTabLogic
+import com.masticshell.android.files.viewer.DocumentTabUiItem
+import com.masticshell.android.files.viewer.DocumentTaskKeyLogic
+import com.masticshell.android.files.viewer.DocumentTaskRouter
+import com.masticshell.android.files.viewer.DocumentViewerFamily
+import com.masticshell.android.files.viewer.LiveTabRecord
+import com.masticshell.android.files.viewer.LiveWindowRecord
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,36 +72,35 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.util.Locale
 import java.util.TreeMap
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Standalone, strictly lazy-loaded PDF Viewer running in isolated process android:process=":pdf_viewer".
- * Extends AppCompatActivity directly (NOT AppActivity) so AppProvider / FileSystemProviders / jcifs / Coil
- * are never started inside the PDF viewer process, and closing the viewer cleanly frees all PDF memory.
+ * Multi-tab standalone PDF Viewer running in isolated process android:process=":pdf_viewer".
+ * Primary tabbed window uses launchMode="singleTask" (isDetachedWindow = false);
+ * PdfDetachedViewerActivity overrides isDetachedWindow = true with singleTop + intoExisting.
+ * Strictly avoids AppProvider / FileSystemProviders / Coil so :pdf_viewer stays lightweight.
  */
-class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
+open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
+
+    open val isDetachedWindow: Boolean = false
 
     private lateinit var binding: PdfViewerActivityBinding
     private lateinit var runtimeConfig: PdfViewerRuntimeConfig
+    private lateinit var tabAdapter: DocumentTabBarAdapter
+    private val sessionVm: PdfViewerSessionViewModel by lazy {
+        ViewModelProvider(this)[PdfViewerSessionViewModel::class.java]
+    }
 
-    private var sourceUri: Uri? = null
-    private var loadedSource: LoadedPdfSource? = null
-    private var engine: PdfDocumentEngine? = null
-    private var stateKey: String? = null
-    private var pendingFallbackStateKey: String? = null
-    private var supersedeStateKey: String? = null
-    private var isPermissionError = false
-
-    private var currentDisplayMode = PdfDisplayMode.VERTICAL_CONTINUOUS
-    private var currentCoverPage = false
-    private var currentPageIndex = 0
-
+    private var registeredLiveWindow = false
     private var isChromeVisible = true
     private var isSpeedDialOpen = false
     private var isSearchMode = false
@@ -97,11 +108,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private var statusBarInsetTop = 0
     private var navBarInsetBottom = 0
 
-    private var loadJob: Job? = null
-    private var openJob: Job? = null
     private var searchJob: Job? = null
     private var zoomPillJob: Job? = null
-    private var loadGen = 0
+    private var saveStateJob: Job? = null
     private var searchMatchesByPage = TreeMap<Int, List<PdfSearchMatch>>()
     private var searchMatches: List<PdfSearchMatch> = emptyList()
     private var activeMatchIndex = -1
@@ -112,13 +121,17 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     private var resumePillGen = 0
     private var zoomPillGen = 0
     private var isZoomPillHiding = false
-    private var saveStateJob: Job? = null
 
     private val saveAsLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { destUri ->
+        val tabId = sessionVm.pendingSaveAsTabId
+        sessionVm.pendingSaveAsTabId = null
         if (destUri != null) {
-            copyPdfToUri(destUri)
+            val targetTab = sessionVm.findTab(tabId) ?: sessionVm.activeTab()
+            if (targetTab != null) {
+                copyPdfToUri(targetTab, destUri)
+            }
         }
     }
 
@@ -128,13 +141,35 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        if (!::runtimeConfig.isInitialized) {
-            runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
-        }
+        runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
         PdfViewerThemeHelper.applyNightMode(delegate, runtimeConfig)
         PdfViewerThemeHelper.applyTheme(this, runtimeConfig)
         super.onCreate(savedInstanceState)
         AppLogStore.initialize(applicationContext, isPdfProcess = true)
+
+        if (!sessionVm.initialized) {
+            sessionVm.isDetached = isDetachedWindow
+            sessionVm.windowId = DocumentTaskRouter.extractWindowId(
+                intent = intent,
+                family = DocumentViewerFamily.PDF,
+                isDetached = isDetachedWindow
+            )
+        }
+
+        // Handle external ACTION_VIEW arriving at Primary singleTask when empty (no saved state):
+        // check detached-window dedupe first, then openInNewWindow forwarding before inflating UI.
+        if (!isDetachedWindow && savedInstanceState == null && !sessionVm.initialized &&
+            isExternalViewLaunch(intent)
+        ) {
+            if (tryHandleExternalPrimaryLaunchOnCreate(intent)) {
+                return
+            }
+        }
+        if (isDetachedWindow && savedInstanceState == null && !sessionVm.initialized &&
+            safeStringExtra(intent, DocumentTaskRouter.EXTRA_TRANSFER_ID).isNullOrBlank()
+        ) {
+            PdfTabSessionStore.clearSessionIfNoLivePrimaryAsync(this)
+        }
 
         if (runtimeConfig.isSecureScreen) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -150,6 +185,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         applyAmoledViewerBackground()
         setupInsets()
         setupTopBar()
+        setupTabBar()
         setupSearchBar()
         setupSpeedDial()
         setupSelectionBar()
@@ -161,28 +197,190 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.pdfReaderView.hapticEnabled = runtimeConfig.isHapticFeedbackEnabled
         binding.fastScrollerView.hapticEnabled = runtimeConfig.isHapticFeedbackEnabled
         binding.errorOpenWithButton.setOnClickListener { openWithExternalApp() }
+        binding.passwordUnlockButton.setOnClickListener {
+            val tab = sessionVm.activeTab() ?: return@setOnClickListener
+            val src = tab.loadedSource ?: return@setOnClickListener
+            showPasswordDialog(tab, src, isWrongPassword = tab.wrongPasswordLastAttempt)
+        }
 
         updateSystemBarAppearance()
-        handleIncomingIntent(intent)
+
+        PdfEnginePool.registerEvictionListener(sessionVm.windowId) { evictedTabId, evictedEngine ->
+            if (!isDestroyed && !isFinishing && ::binding.isInitialized &&
+                sessionVm.activeTabId == evictedTabId &&
+                binding.pdfReaderView.isBoundTo(evictedEngine)
+            ) {
+                binding.pdfReaderView.release()
+                dismissActiveDialog()
+            }
+        }
+
+        when {
+            sessionVm.initialized -> {
+                // Survived configuration change (Dark Mode / fontScale / locale): rebind active tab.
+                renderTabBar(scrollToActive = true)
+                renderActiveTab(triggerOpenIfNeeded = true)
+                publishLiveWindowState(persistSession = false)
+            }
+            savedInstanceState != null && restoreFromSavedState(savedInstanceState) -> {
+                // Survived LMKD process kill: restore tabs strictly from saved state; never re-ingest
+                // Activity.baseIntent (any fresh incoming intent arrives immediately in onNewIntent).
+                sessionVm.initialized = true
+                renderTabBar(scrollToActive = true)
+                renderActiveTab(triggerOpenIfNeeded = true)
+                publishLiveWindowState(persistSession = false)
+            }
+            else -> {
+                sessionVm.initialized = true
+                ingestIncomingIntent(intent, isInitialCreate = true)
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!sessionVm.initialized) return
+        captureActiveViewport()
+        outState.putString(STATE_WINDOW_ID, sessionVm.windowId)
+        outState.putString(STATE_ACTIVE_TAB_ID, sessionVm.activeTabId)
+        outState.putString(STATE_PENDING_SAVE_AS_TAB_ID, sessionVm.pendingSaveAsTabId)
+        val arr = JSONArray()
+        for (tab in sessionVm.tabs) {
+            arr.put(JSONObject().apply {
+                put("tabId", tab.tabId)
+                put("uri", tab.uri.toString())
+                put("name", tab.displayName)
+                if (!tab.displayPath.isNullOrBlank()) put("path", tab.displayPath)
+                put("size", tab.fileSize)
+                if (!tab.fallbackStateKey.isNullOrBlank()) put("fallbackKey", tab.fallbackStateKey)
+                val cachedPath = tab.loadedSource?.cachedFile?.absolutePath ?: tab.cachedFilePathHint
+                if (!cachedPath.isNullOrBlank()) put("cachedPath", cachedPath)
+                put("mode", tab.displayMode.id)
+                put("cover", tab.coverPage)
+                put("page", tab.currentPageIndex)
+                put("initialDone", tab.hasCompletedInitialOpen)
+                val vp = tab.viewport
+                if (vp != null) {
+                    put("rot", vp.rotationDeg)
+                    put("zoom", vp.zoom.toDouble())
+                    val anc = vp.anchor
+                    if (anc != null) {
+                        put("ancPage", anc.pageIndex)
+                        put("ancX", anc.relX.toDouble())
+                        put("ancY", anc.relY.toDouble())
+                        put("ancZoom", anc.zoom.toDouble())
+                    }
+                }
+            })
+        }
+        outState.putString(STATE_TABS_JSON, arr.toString())
+    }
+
+    private fun restoreFromSavedState(savedInstanceState: Bundle): Boolean {
+        val raw = savedInstanceState.getString(STATE_TABS_JSON) ?: return false
+        val arr = try { JSONArray(raw) } catch (_: Exception) { return false }
+        if (arr.length() == 0) return false
+        savedInstanceState.getString(STATE_WINDOW_ID)?.takeIf { it.isNotBlank() }?.let {
+            sessionVm.windowId = it
+        }
+        sessionVm.pendingSaveAsTabId = savedInstanceState.getString(STATE_PENDING_SAVE_AS_TAB_ID)
+        sessionVm.tabs.clear()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val uriStr = o.optString("uri", "")
+            val uri = runCatching { Uri.parse(uriStr) }.getOrNull() ?: continue
+            val tabId = o.optString("tabId", "").ifBlank { UUID.randomUUID().toString() }
+            val name = o.optString("name", "document.pdf").ifBlank { "document.pdf" }
+            val path = o.optString("path", "").takeIf { it.isNotEmpty() }
+            val size = o.optLong("size", -1L)
+            val fallbackKey = o.optString("fallbackKey", "").takeIf { it.isNotEmpty() }
+            val cachedPath = o.optString("cachedPath", "").takeIf { it.isNotEmpty() }
+            if (cachedPath != null && File(cachedPath).isFile) {
+                PdfSourceLoader.registerActiveCachePath(cachedPath)
+            }
+            val identity = DocumentTaskRouter.computeIdentity(this, uri, displayPath = path)
+            val tab = PdfTabState(
+                tabId = tabId,
+                uri = uri,
+                displayName = name,
+                displayPath = path,
+                fileSize = size,
+                fallbackStateKey = fallbackKey,
+                identity = identity
+            ).apply {
+                cachedFilePathHint = cachedPath?.takeIf { File(it).isFile }
+                displayMode = PdfDisplayMode.fromId(
+                    o.optString("mode", PdfDisplayMode.VERTICAL_CONTINUOUS.id)
+                )
+                coverPage = o.optBoolean("cover", false)
+                currentPageIndex = o.optInt("page", 0).coerceAtLeast(0)
+                hasCompletedInitialOpen = o.optBoolean("initialDone", true)
+                if (o.has("ancPage")) {
+                    val anchor = PdfViewportMath.ReadingAnchor(
+                        pageIndex = o.optInt("ancPage", currentPageIndex),
+                        relX = o.optDouble("ancX", 0.5).toFloat(),
+                        relY = o.optDouble("ancY", 0.0).toFloat(),
+                        zoom = o.optDouble("ancZoom", 1.0).toFloat()
+                    )
+                    viewport = PdfViewportSnapshot(
+                        anchor = anchor,
+                        pageIndex = currentPageIndex,
+                        displayMode = displayMode,
+                        coverPage = coverPage,
+                        rotationDeg = o.optInt("rot", 0),
+                        zoom = anchor.zoom,
+                        scrollX = 0f,
+                        scrollY = 0f,
+                        viewportWidth = 0,
+                        viewportHeight = 0
+                    )
+                }
+            }
+            sessionVm.tabs += tab
+        }
+        if (sessionVm.tabs.isEmpty()) return false
+        val savedActive = savedInstanceState.getString(STATE_ACTIVE_TAB_ID)
+        sessionVm.activeTabId = sessionVm.findTab(savedActive)?.tabId ?: sessionVm.tabs.first().tabId
+        return true
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        persistReadingStateAsync()
+        if (!::binding.isInitialized) return
+        runtimeConfig = PdfViewerThemeHelper.loadConfig(this)
         setIntent(intent)
-        handleIncomingIntent(intent)
+        ingestIncomingIntent(intent, isInitialCreate = false)
     }
 
     override fun onStart() {
         super.onStart()
-        if (::binding.isInitialized) {
-            binding.pdfReaderView.onResumeVisible()
+        if (!::binding.isInitialized) return
+        val active = sessionVm.activeTab() ?: return
+        PdfEnginePool.pin(sessionVm.windowId, active.tabId)
+        val existingEngine = PdfEnginePool.get(sessionVm.windowId, active.tabId)
+        if (existingEngine != null && !existingEngine.isClosed) {
+            if (binding.pdfReaderView.isBoundTo(existingEngine)) {
+                binding.pdfReaderView.onResumeVisible()
+            } else {
+                val src = active.loadedSource
+                if (src != null) {
+                    bindEngineToUi(active, src, existingEngine, showResumeIfApplicable = false)
+                }
+            }
+        } else {
+            // Ensure PdfReaderView never retains a dangling closed engine while reopening.
+            binding.pdfReaderView.release()
+            if (active.loadedSource != null && !active.isLoading && !active.awaitingPassword && active.isHealthy) {
+                openDocumentWithPassword(active, active.loadedSource!!, active.unlockedPassword)
+            } else if (active.loadedSource == null && !active.isLoading && active.isHealthy) {
+                startLoadingTab(active)
+            }
         }
     }
 
     override fun onResume() {
         super.onResume()
-        // Reload disk snapshot so changes to FLAG_SECURE or haptic feedback in Settings apply live.
+        if (!::binding.isInitialized) return
         val fresh = PdfViewerThemeHelper.loadConfig(this)
         runtimeConfig = fresh
         binding.pdfReaderView.hapticEnabled = fresh.isHapticFeedbackEnabled
@@ -196,14 +394,17 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     override fun onPause() {
         super.onPause()
-        persistReadingStateAsync()
+        if (!::binding.isInitialized) return
+        captureActiveViewport()
+        sessionVm.activeTab()?.let { persistReadingStateAsync(it) }
     }
 
     override fun onStop() {
         super.onStop()
-        if (::binding.isInitialized) {
-            binding.pdfReaderView.onTrimMemory(aggressive = false)
-        }
+        if (!::binding.isInitialized) return
+        captureActiveViewport()
+        binding.pdfReaderView.onTrimMemory(aggressive = true)
+        PdfEnginePool.onWindowStopped(sessionVm.windowId, sessionVm.activeTabId)
     }
 
     @Suppress("DEPRECATION")
@@ -217,33 +418,34 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
         ) {
             binding.pdfReaderView.onTrimMemory(aggressive)
+            PdfEnginePool.onTrimMemory(sessionVm.windowId, sessionVm.activeTabId, aggressive)
         }
     }
 
     override fun onDestroy() {
-        ++loadGen
         dismissActiveDialog()
         resumeAnimator?.cancel()
-        loadJob?.cancel()
-        openJob?.cancel()
         searchJob?.cancel()
         zoomPillJob?.cancel()
         saveStateJob?.cancel()
-        persistReadingStateAsync()
-        binding.pdfReaderView.release()
-        engine?.close()
-        engine = null
-        loadedSource?.close()
-        loadedSource = null
-        super.onDestroy()
-    }
-
-    private fun dismissActiveDialog() {
-        try {
-            activeDialog?.dismiss()
-        } catch (_: Throwable) {
+        if (::binding.isInitialized) {
+            captureActiveViewport()
+            sessionVm.activeTab()?.let { persistReadingStateAsync(it) }
+            binding.pdfReaderView.release()
         }
-        activeDialog = null
+        if (sessionVm.initialized) {
+            sessionVm.preserveCachedFilesOnClear = !isFinishing && !isChangingConfigurations
+            if (!isChangingConfigurations) {
+                PdfEnginePool.unregisterEvictionListener(sessionVm.windowId)
+            }
+        }
+        // Only unregister live task when truly finishing (NOT on Dark Mode / fontScale recreate!).
+        // Never clear PdfTabSessionStore here (swiping Recents or LMKD must keep the session!).
+        if (isFinishing && !isChangingConfigurations && registeredLiveWindow) {
+            DocumentTaskRouter.unregisterPdfLiveWindow(this, taskId)
+            registeredLiveWindow = false
+        }
+        super.onDestroy()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -258,18 +460,1309 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!::binding.isInitialized) return
         applyAmoledViewerBackground()
         updateSystemBarAppearance()
-        if (::binding.isInitialized) {
-            binding.fastScrollerView.refreshThemeColors()
-            if (!isChromeVisible) {
-                val controller = WindowInsetsControllerCompat(window, binding.root)
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
+        binding.fastScrollerView.refreshThemeColors()
+        renderTabBar(scrollToActive = false)
+        if (!isChromeVisible) {
+            val controller = WindowInsetsControllerCompat(window, binding.root)
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // region External launch forwarding & intent ingestion
+
+    private fun isExternalViewLaunch(intent: Intent): Boolean {
+        val hasInternal = runCatching {
+            intent.hasExtra(DocumentTaskRouter.EXTRA_TRANSFER_ID) ||
+                intent.hasExtra(DocumentTaskRouter.EXTRA_DOCUMENT_URI) ||
+                intent.getBooleanExtra(DocumentTaskRouter.EXTRA_RESTORE_SESSION, false) ||
+                !intent.getStringExtra(DocumentTaskRouter.EXTRA_FOCUS_TAB_ID).isNullOrBlank() ||
+                !intent.getStringExtra(DocumentTaskRouter.EXTRA_CANONICAL_DOC_KEY).isNullOrBlank()
+        }.getOrDefault(false)
+        return !hasInternal && intent.action == Intent.ACTION_VIEW && intent.data != null
+    }
+
+    private fun tryHandleExternalPrimaryLaunchOnCreate(incoming: Intent): Boolean {
+        val uri = DocumentTaskRouter.extractDocumentUri(incoming) ?: return false
+        val identity = DocumentTaskRouter.computeIdentityFromIntent(this, incoming)
+        val fallbackKey = safeStringExtra(incoming, PdfViewerContract.EXTRA_FALLBACK_STATE_KEY)
+        // 1. Global dedupe against already-open Detached windows
+        val hit = DocumentTaskRouter.findExistingTabInOtherWindows(
+            context = this,
+            family = DocumentViewerFamily.PDF,
+            identity = identity,
+            fallbackStateKey = fallbackKey,
+            excludeWindowId = DocumentTabLogic.WINDOW_ID_PRIMARY
+        )
+        if (hit != null && !hit.isPrimary) {
+            val focusIntent = buildDetachedRedirectIntent(incoming, uri, identity, fallbackKey, hit.windowId, hit.tabId, !hit.healthy)
+            startActivitySafe(focusIntent)
+            suppressTransitionAndFinish()
+            return true
+        }
+        // 2. If user toggled "Open in new window", forward external launch to a fresh Detached window
+        if (runtimeConfig.openInNewWindow) {
+            // Directly clear stale saved session (this Activity is empty Primary in onCreate).
+            PdfTabSessionStore.clearSessionAsync(this)
+            return forwardExternalIntentToDetached(incoming, uri, identity, fallbackKey, finishSelf = true)
+        }
+        return false
+    }
+
+    private fun buildDetachedRedirectIntent(
+        incoming: Intent,
+        uri: Uri,
+        identity: com.masticshell.android.files.viewer.DocumentIdentity,
+        fallbackKey: String?,
+        windowId: String,
+        focusTabId: String,
+        retryUnhealthy: Boolean
+    ): Intent {
+        val name = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_NAME)
+        val path = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_PATH) ?: identity.localPosixPath
+        val size = safeLongExtra(incoming, PdfViewerContract.EXTRA_FILE_SIZE, -1L)
+        return DocumentTaskRouter.buildDetachedWindowIntent(
+            context = this,
+            family = DocumentViewerFamily.PDF,
+            windowId = windowId
+        ).apply {
+            putExtra(DocumentTaskRouter.EXTRA_FOCUS_TAB_ID, focusTabId)
+            if (retryUnhealthy) putExtra(DocumentTaskRouter.EXTRA_RETRY_IF_UNHEALTHY, true)
+            putExtra(DocumentTaskRouter.EXTRA_DOCUMENT_URI, uri.toString())
+            putExtra(DocumentTaskRouter.EXTRA_MIME_TYPE, "application/pdf")
+            if (identity.canonicalKey.isNotBlank()) {
+                putExtra(DocumentTaskRouter.EXTRA_CANONICAL_DOC_KEY, identity.canonicalKey)
+            }
+            if (!name.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_DISPLAY_NAME, name)
+            if (!path.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_DISPLAY_PATH, path)
+            if (size >= 0L) putExtra(PdfViewerContract.EXTRA_FILE_SIZE, size)
+            if (!fallbackKey.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY, fallbackKey)
+            DocumentTaskRouter.attachContentUriGrant(this@PdfViewerActivity, this, uri, includeWrite = false)
+        }
+    }
+
+    private fun forwardExternalIntentToDetached(
+        incoming: Intent,
+        uri: Uri,
+        identity: com.masticshell.android.files.viewer.DocumentIdentity,
+        fallbackKey: String?,
+        finishSelf: Boolean
+    ): Boolean {
+        val name = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_NAME)
+        val path = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_PATH) ?: identity.localPosixPath
+        val size = safeLongExtra(incoming, PdfViewerContract.EXTRA_FILE_SIZE, -1L)
+        val detIntent = DocumentTaskRouter.buildDetachedWindowIntent(
+            context = this,
+            family = DocumentViewerFamily.PDF,
+            windowId = UUID.randomUUID().toString()
+        ).apply {
+            putExtra(DocumentTaskRouter.EXTRA_DOCUMENT_URI, uri.toString())
+            putExtra(DocumentTaskRouter.EXTRA_MIME_TYPE, "application/pdf")
+            if (identity.canonicalKey.isNotBlank()) {
+                putExtra(DocumentTaskRouter.EXTRA_CANONICAL_DOC_KEY, identity.canonicalKey)
+            }
+            if (!name.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_DISPLAY_NAME, name)
+            if (!path.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_DISPLAY_PATH, path)
+            if (size >= 0L) putExtra(PdfViewerContract.EXTRA_FILE_SIZE, size)
+            if (!fallbackKey.isNullOrBlank()) putExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY, fallbackKey)
+            DocumentTaskRouter.attachContentUriGrant(this@PdfViewerActivity, this, uri, includeWrite = false)
+        }
+        return try {
+            startActivity(detIntent)
+            if (finishSelf) suppressTransitionAndFinish()
+            true
+        } catch (_: SecurityException) {
+            // During onCreate (before setContentView), fall back to opening directly in Primary
+            // rather than leaving an uninflated blank window during an async stream copy.
+            if (finishSelf) {
+                return false
+            }
+            val fallbackName = name?.takeIf { it.isNotBlank() }
+                ?: uri.lastPathSegment?.substringAfterLast('/')
+                ?: "document.pdf"
+            lifecycleScope.launch {
+                val cached = runCatching {
+                    PdfSourceLoader.copyUriToPrivateCache(this@PdfViewerActivity, uri, fallbackName, path, size)
+                }.getOrNull()
+                if (isDestroyed || isFinishing) {
+                    cached?.close()
+                    return@launch
+                }
+                if (cached == null) {
+                    Toast.makeText(
+                        this@PdfViewerActivity,
+                        R.string.pdf_viewer_error_permission_expired,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@launch
+                }
+                val payload = PdfTabTransferPayload(
+                    uri = uri,
+                    displayName = cached.displayName,
+                    displayPath = cached.displayPath,
+                    fileSize = cached.fileSize,
+                    fallbackStateKey = fallbackKey,
+                    stateKey = null,
+                    identity = identity,
+                    loadedSource = cached,
+                    viewport = null,
+                    unlockedPassword = null,
+                    hasCompletedInitialOpen = false
+                )
+                val tid = PdfTabTransferStore.putSingle(payload)
+                val retryIntent = DocumentTaskRouter.buildDetachedWindowIntent(
+                    context = this@PdfViewerActivity,
+                    family = DocumentViewerFamily.PDF,
+                    windowId = UUID.randomUUID().toString()
+                ).putExtra(DocumentTaskRouter.EXTRA_TRANSFER_ID, tid)
+                startActivitySafe(retryIntent)
+            }
+            true
+        } catch (e: Exception) {
+            AppLogStore.logError(this, "PDF", "Failed forwarding PDF to detached window", e)
+            if (finishSelf) {
+                false
+            } else {
+                Toast.makeText(this, R.string.pdf_viewer_error_open_failed, Toast.LENGTH_SHORT).show()
+                true
             }
         }
     }
+
+    private fun suppressTransitionAndFinish() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+        if (isTaskRoot) finishAndRemoveTask() else finish()
+    }
+
+    private fun ingestIncomingIntent(incoming: Intent, isInitialCreate: Boolean) {
+        // 1. Atomic Session Restore
+        if (safeBoolExtra(incoming, DocumentTaskRouter.EXTRA_RESTORE_SESSION, false)) {
+            restoreSavedSessionAtomically()
+            return
+        }
+
+        // 2. RAM Transfer (Detach / Reintegrate / Promote)
+        val transferId = safeStringExtra(incoming, DocumentTaskRouter.EXTRA_TRANSFER_ID)
+        if (!transferId.isNullOrBlank()) {
+            val claimed = PdfTabTransferStore.claim(transferId)
+            if (claimed != null && claimed.first.isNotEmpty()) {
+                ingestTransferredPayloads(claimed.first, claimed.second)
+                return
+            }
+            if (sessionVm.tabs.isEmpty()) {
+                closeWindowWithoutClearingSession()
+                return
+            }
+        }
+
+        // 3. Explicit Focus Tab (global dedupe hit)
+        val focusTabId = safeStringExtra(incoming, DocumentTaskRouter.EXTRA_FOCUS_TAB_ID)
+        val retryUnhealthy = safeBoolExtra(incoming, DocumentTaskRouter.EXTRA_RETRY_IF_UNHEALTHY, false)
+        if (!focusTabId.isNullOrBlank()) {
+            val target = sessionVm.findTab(focusTabId)
+            if (target != null) {
+                val freshUri = DocumentTaskRouter.extractDocumentUri(incoming)
+                val shouldRetry = !target.isHealthy && (retryUnhealthy || freshUri != null)
+                if (shouldRetry) {
+                    if (freshUri != null) target.uri = freshUri
+                    safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_PATH)?.let { target.displayPath = it }
+                    target.isHealthy = true
+                    target.errorMessage = null
+                    target.isPermissionError = false
+                    if (sessionVm.activeTabId == target.tabId) {
+                        resetTransientReaderUi()
+                    }
+                    target.closeResources(sessionVm.windowId, releaseCachedSource = true)
+                }
+                if (sessionVm.activeTabId != target.tabId) {
+                    selectTab(target.tabId)
+                } else if (shouldRetry) {
+                    renderActiveTab(triggerOpenIfNeeded = true)
+                }
+                return
+            }
+        }
+
+        // 4. Normal document open
+        val uri = DocumentTaskRouter.extractDocumentUri(incoming)
+        if (uri == null) {
+            if (sessionVm.tabs.isEmpty()) {
+                val errTab = PdfTabState(
+                    uri = Uri.EMPTY,
+                    displayName = getString(R.string.pdf_viewer_title),
+                    displayPath = null,
+                    fileSize = -1L,
+                    fallbackStateKey = null,
+                    identity = com.masticshell.android.files.viewer.DocumentIdentity("", null)
+                ).apply {
+                    isHealthy = false
+                    errorMessage = getString(R.string.pdf_viewer_error_invalid_uri)
+                    canOpenWithOnError = false
+                }
+                sessionVm.tabs += errTab
+                sessionVm.activeTabId = errTab.tabId
+                renderTabBar(scrollToActive = true)
+                renderActiveTab(triggerOpenIfNeeded = false)
+                publishLiveWindowState(persistSession = false)
+            }
+            return
+        }
+
+        val identity = DocumentTaskRouter.computeIdentityFromIntent(this, incoming)
+        val fallbackKey = safeStringExtra(incoming, PdfViewerContract.EXTRA_FALLBACK_STATE_KEY)
+
+        // Check if already open in THIS window first (dedupe within window!)
+        val localMatch = findMatchingLocalTab(identity, fallbackKey)
+        if (localMatch != null) {
+            if (!localMatch.isHealthy) {
+                localMatch.uri = uri
+                localMatch.isHealthy = true
+                localMatch.errorMessage = null
+                localMatch.isPermissionError = false
+                localMatch.closeResources(sessionVm.windowId, releaseCachedSource = true)
+                if (sessionVm.activeTabId == localMatch.tabId) {
+                    renderActiveTab(triggerOpenIfNeeded = true)
+                } else {
+                    selectTab(localMatch.tabId)
+                }
+            } else if (sessionVm.activeTabId != localMatch.tabId) {
+                selectTab(localMatch.tabId)
+            }
+            return
+        }
+
+        // If external ACTION_VIEW arrived via onNewIntent on Primary:
+        if (!isInitialCreate && !isDetachedWindow && isExternalViewLaunch(incoming)) {
+            val otherHit = DocumentTaskRouter.findExistingTabInOtherWindows(
+                context = this,
+                family = DocumentViewerFamily.PDF,
+                identity = identity,
+                fallbackStateKey = fallbackKey,
+                excludeWindowId = sessionVm.windowId
+            )
+            if (otherHit != null && !otherHit.isPrimary) {
+                val focusIntent = buildDetachedRedirectIntent(
+                    incoming, uri, identity, fallbackKey, otherHit.windowId, otherHit.tabId, !otherHit.healthy
+                )
+                startActivitySafe(focusIntent)
+                return
+            }
+            if (runtimeConfig.openInNewWindow) {
+                // Keep Primary alive with its existing tabs; forward new external PDF to Detached!
+                forwardExternalIntentToDetached(incoming, uri, identity, fallbackKey, finishSelf = false)
+                return
+            }
+        }
+
+        // Enforce 20-tab soft cap per window
+        if (sessionVm.tabs.size >= DocumentTabLogic.MAX_TABS_PER_WINDOW) {
+            Toast.makeText(
+                this,
+                getString(R.string.tab_limit_reached, DocumentTabLogic.MAX_TABS_PER_WINDOW),
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        val extraName = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_NAME)
+        val extraPath = safeStringExtra(incoming, PdfViewerContract.EXTRA_DISPLAY_PATH) ?: identity.localPosixPath
+        val extraSize = safeLongExtra(incoming, PdfViewerContract.EXTRA_FILE_SIZE, -1L)
+        val prelimName = extraName?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: getString(R.string.pdf_viewer_title)
+
+        val newTab = PdfTabState(
+            uri = uri,
+            displayName = prelimName,
+            displayPath = extraPath,
+            fileSize = extraSize,
+            fallbackStateKey = fallbackKey,
+            identity = identity
+        )
+        addAndActivateTab(newTab, persistSession = true)
+    }
+
+    private fun restoreSavedSessionAtomically() {
+        if (sessionVm.tabs.isNotEmpty()) {
+            // Primary already has live tabs; keep existing session without leaking resources.
+            return
+        }
+        lifecycleScope.launch {
+            val session = withContext(Dispatchers.IO) {
+                PdfTabSessionStore.loadValidatedSession(this@PdfViewerActivity)
+            }
+            if (isDestroyed || isFinishing || sessionVm.tabs.isNotEmpty()) return@launch
+            if (session == null || session.entries.isEmpty()) {
+                closeWindowWithoutClearingSession()
+                return@launch
+            }
+            sessionVm.tabs.clear()
+            for (entry in session.entries) {
+                val uri = runCatching { Uri.parse(entry.uriString) }.getOrNull() ?: continue
+                val identity = DocumentTaskRouter.computeIdentity(
+                    context = this@PdfViewerActivity,
+                    uri = uri,
+                    displayPath = entry.displayPath
+                )
+                sessionVm.tabs += PdfTabState(
+                    uri = uri,
+                    displayName = entry.displayName,
+                    displayPath = entry.displayPath,
+                    fileSize = entry.fileSize,
+                    fallbackStateKey = entry.fallbackStateKey,
+                    identity = identity
+                )
+            }
+            if (sessionVm.tabs.isEmpty()) {
+                closeWindowWithoutClearingSession()
+                return@launch
+            }
+            val idx = session.activeIndex.coerceIn(0, sessionVm.tabs.lastIndex)
+            sessionVm.activeTabId = sessionVm.tabs[idx].tabId
+            renderTabBar(scrollToActive = true)
+            // Eagerly load ONLY the active tab; sibling tabs lazy-load on click.
+            renderActiveTab(triggerOpenIfNeeded = true)
+            publishLiveWindowState(persistSession = true)
+        }
+    }
+
+    private fun ingestTransferredPayloads(payloads: List<PdfTabTransferPayload>, activeIdx: Int) {
+        var targetFocusTabId: String? = null
+        val addedIndices = mutableListOf<String>()
+        for ((index, payload) in payloads.withIndex()) {
+            val existing = findMatchingLocalTab(payload.identity, payload.fallbackStateKey)
+            if (existing != null) {
+                // Close duplicate transferred lease since target already holds this doc.
+                try { payload.loadedSource?.close() } catch (_: Throwable) {}
+                if (index == activeIdx) targetFocusTabId = existing.tabId
+                continue
+            }
+            if (sessionVm.tabs.size >= DocumentTabLogic.MAX_TABS_PER_WINDOW) {
+                try { payload.loadedSource?.close() } catch (_: Throwable) {}
+                Toast.makeText(
+                    this,
+                    getString(R.string.tab_limit_reached, DocumentTabLogic.MAX_TABS_PER_WINDOW),
+                    Toast.LENGTH_SHORT
+                ).show()
+                continue
+            }
+            val tab = PdfTabState(
+                uri = payload.uri,
+                displayName = payload.displayName,
+                displayPath = payload.displayPath,
+                fileSize = payload.fileSize,
+                fallbackStateKey = payload.fallbackStateKey,
+                identity = payload.identity
+            ).apply {
+                loadedSource = payload.loadedSource
+                cachedFilePathHint = payload.loadedSource?.cachedFile?.absolutePath
+                stateKey = payload.stateKey
+                viewport = payload.viewport
+                unlockedPassword = payload.unlockedPassword
+                hasCompletedInitialOpen = payload.hasCompletedInitialOpen
+                if (payload.viewport != null) {
+                    displayMode = payload.viewport.displayMode
+                    coverPage = payload.viewport.coverPage
+                    currentPageIndex = payload.viewport.pageIndex
+                }
+            }
+            sessionVm.tabs += tab
+            addedIndices += tab.tabId
+            if (index == activeIdx) targetFocusTabId = tab.tabId
+        }
+        val focusId = targetFocusTabId ?: addedIndices.lastOrNull() ?: sessionVm.activeTabId
+        if (focusId == null) {
+            if (sessionVm.tabs.isEmpty()) closeWindowWithoutClearingSession()
+            return
+        }
+        val prevId = sessionVm.activeTabId
+        if (prevId != null && prevId != focusId) {
+            captureActiveViewport()
+            sessionVm.findTab(prevId)?.let { persistReadingStateAsync(it) }
+            PdfEnginePool.trimInactiveInWindow(sessionVm.windowId, focusId, aggressive = false)
+            resetTransientReaderUi()
+        }
+        sessionVm.activeTabId = focusId
+        renderTabBar(scrollToActive = true)
+        renderActiveTab(triggerOpenIfNeeded = true)
+        publishLiveWindowState(persistSession = true)
+    }
+
+    private fun findMatchingLocalTab(
+        identity: com.masticshell.android.files.viewer.DocumentIdentity,
+        fallbackKey: String?
+    ): PdfTabState? {
+        if (identity.canonicalKey.isBlank()) return null
+        return sessionVm.tabs.firstOrNull { tab ->
+            DocumentTaskKeyLogic.matchesIdentity(
+                targetKey = identity.canonicalKey,
+                targetInode = identity.inode,
+                targetFallbackStateKey = fallbackKey,
+                existingKey = tab.identity.canonicalKey,
+                existingInode = tab.identity.inode,
+                existingFallbackStateKey = tab.stateKey ?: tab.fallbackStateKey
+            )
+        }
+    }
+
+    // endregion
+
+    // region Tab lifecycle (add, select, close, closeOthers, detach, reintegrate)
+
+    private fun addAndActivateTab(newTab: PdfTabState, persistSession: Boolean) {
+        val outgoing = sessionVm.activeTab()
+        if (outgoing != null) {
+            captureActiveViewport()
+            persistReadingStateAsync(outgoing)
+            PdfEnginePool.trimInactiveInWindow(sessionVm.windowId, newTab.tabId, aggressive = false)
+            resetTransientReaderUi()
+        }
+        sessionVm.tabs += newTab
+        sessionVm.activeTabId = newTab.tabId
+        setChromeVisible(true)
+        renderTabBar(scrollToActive = true)
+        renderActiveTab(triggerOpenIfNeeded = true)
+        publishLiveWindowState(persistSession = persistSession)
+    }
+
+    private fun selectTab(tabId: String) {
+        if (sessionVm.activeTabId == tabId) return
+        val target = sessionVm.findTab(tabId) ?: return
+        val outgoing = sessionVm.activeTab()
+        if (outgoing != null) {
+            captureActiveViewport()
+            persistReadingStateAsync(outgoing)
+            PdfEnginePool.trimInactiveInWindow(sessionVm.windowId, tabId, aggressive = false)
+        }
+        resetTransientReaderUi()
+        sessionVm.activeTabId = target.tabId
+        renderTabBar(scrollToActive = true)
+        renderActiveTab(triggerOpenIfNeeded = true)
+        publishLiveWindowState(persistSession = true)
+    }
+
+    private fun closeTab(tabId: String) {
+        val idx = sessionVm.tabs.indexOfFirst { it.tabId == tabId }
+        if (idx < 0) return
+        val closingTab = sessionVm.tabs[idx]
+        val wasActive = sessionVm.activeTabId == tabId
+        if (wasActive) {
+            captureActiveViewport()
+        }
+        persistReadingStateAsync(closingTab)
+
+        val currentActiveIdx = sessionVm.activeIndex()
+        val nextIdx = DocumentTabLogic.computeNextActiveIndexAfterClose(
+            size = sessionVm.tabs.size,
+            closingIndex = idx,
+            currentActiveIndex = currentActiveIdx
+        )
+
+        // Always release PdfReaderView BEFORE closing engine/resources!
+        if (wasActive) {
+            resetTransientReaderUi()
+        }
+        closingTab.closeResources(sessionVm.windowId, releaseCachedSource = true)
+        sessionVm.tabs.removeAt(idx)
+
+        if (nextIdx < 0 || sessionVm.tabs.isEmpty()) {
+            // Explicit last-tab close via × or "Close this tab"
+            if (!wasActive) resetTransientReaderUi()
+            if (registeredLiveWindow) {
+                DocumentTaskRouter.unregisterPdfLiveWindow(this, taskId)
+                registeredLiveWindow = false
+            }
+            if (!isDetachedWindow) {
+                PdfTabSessionStore.clearSessionAsync(this)
+            }
+            if (isTaskRoot) finishAndRemoveTask() else finish()
+            return
+        }
+
+        val nextTab = sessionVm.tabs[nextIdx]
+        if (wasActive) {
+            sessionVm.activeTabId = nextTab.tabId
+            renderTabBar(scrollToActive = true)
+            renderActiveTab(triggerOpenIfNeeded = true)
+        } else {
+            sessionVm.activeTabId = nextTab.tabId
+            renderTabBar(scrollToActive = false)
+            updateTaskLabelForActiveTab()
+        }
+        publishLiveWindowState(persistSession = true)
+    }
+
+    private fun closeOtherTabs(keepTabId: String) {
+        val keep = sessionVm.findTab(keepTabId) ?: return
+        val wasActive = sessionVm.activeTabId == keepTabId
+        if (!wasActive) {
+            captureActiveViewport()
+            sessionVm.activeTab()?.let { persistReadingStateAsync(it) }
+            resetTransientReaderUi()
+        }
+        val toRemove = sessionVm.tabs.filter { it.tabId != keepTabId }
+        for (tab in toRemove) {
+            persistReadingStateAsync(tab)
+            tab.closeResources(sessionVm.windowId, releaseCachedSource = true)
+        }
+        sessionVm.tabs.clear()
+        sessionVm.tabs += keep
+        sessionVm.activeTabId = keep.tabId
+        renderTabBar(scrollToActive = true)
+        if (!wasActive) {
+            renderActiveTab(triggerOpenIfNeeded = true)
+        } else {
+            updateTaskLabelForActiveTab()
+        }
+        publishLiveWindowState(persistSession = true)
+    }
+
+    private fun detachTabToNewWindow(tabId: String) {
+        if (sessionVm.tabs.size < 2) return
+        val tab = sessionVm.findTab(tabId) ?: return
+        transferTabToTarget(tab, toPrimary = false)
+    }
+
+    private fun reintegrateTabToPrimary(tabId: String) {
+        if (!isDetachedWindow) return
+        val tab = sessionVm.findTab(tabId) ?: return
+        val primaryAlive = DocumentTaskRouter.hasLivePrimaryWindow(this, DocumentViewerFamily.PDF)
+        transferTabToTarget(tab, toPrimary = true, promotedNotice = !primaryAlive)
+    }
+
+    private fun transferTabToTarget(tab: PdfTabState, toPrimary: Boolean, promotedNotice: Boolean = false) {
+        val isActive = sessionVm.activeTabId == tab.tabId
+        if (isActive) {
+            captureActiveViewport()
+        }
+        persistReadingStateAsync(tab)
+
+        val uri = tab.uri
+        val ownAuth = DocumentTaskRouter.ownAuthority(this)
+        val needsExternalCacheFallback = uri.scheme.equals("content", ignoreCase = true) &&
+            uri.authority != ownAuth &&
+            tab.loadedSource?.cachedFile == null &&
+            (tab.displayPath == null || !PdfLauncherLogic.isLocalPosixPath(tab.displayPath))
+
+        val canGrantDirectly = !needsExternalCacheFallback ||
+            runCatching {
+                checkUriPermission(
+                    uri,
+                    Process.myPid(),
+                    Process.myUid(),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
+
+        if (!canGrantDirectly && tab.loadedSource != null) {
+            // Defense-in-depth: copy external URI into private cache before relinquishing source window
+            lifecycleScope.launch {
+                val cached = runCatching {
+                    PdfSourceLoader.copyUriToPrivateCache(
+                        this@PdfViewerActivity,
+                        uri,
+                        tab.displayName,
+                        tab.displayPath,
+                        tab.fileSize
+                    )
+                }.getOrNull()
+                if (isDestroyed || isFinishing || sessionVm.findTab(tab.tabId) == null) {
+                    cached?.close()
+                    return@launch
+                }
+                if (cached != null) {
+                    tab.loadedSource?.close()
+                    tab.loadedSource = cached
+                    tab.cachedFilePathHint = cached.cachedFile?.absolutePath
+                }
+                completeTransferTab(tab, toPrimary, promotedNotice)
+            }
+            return
+        }
+        completeTransferTab(tab, toPrimary, promotedNotice)
+    }
+
+    private fun completeTransferTab(tab: PdfTabState, toPrimary: Boolean, promotedNotice: Boolean) {
+        val idx = sessionVm.tabs.indexOfFirst { it.tabId == tab.tabId }
+        if (idx < 0) return
+        val wasActive = sessionVm.activeTabId == tab.tabId
+
+        // Release PdfReaderView BEFORE closing engine so it never draws against a closing engine!
+        if (wasActive) {
+            resetTransientReaderUi()
+        }
+        tab.cancelAsyncJobs()
+        PdfEnginePool.closeTab(sessionVm.windowId, tab.tabId)
+        val leasedSource = tab.loadedSource
+        val savedPassword = tab.unlockedPassword
+        tab.loadedSource = null // Ownership temporarily transferred
+        tab.unlockedPassword = null
+        val payload = PdfTabTransferPayload(
+            uri = tab.uri,
+            displayName = tab.displayName,
+            displayPath = tab.displayPath,
+            fileSize = tab.fileSize,
+            fallbackStateKey = tab.fallbackStateKey,
+            stateKey = tab.stateKey,
+            identity = tab.identity,
+            loadedSource = leasedSource,
+            viewport = tab.viewport,
+            unlockedPassword = savedPassword,
+            hasCompletedInitialOpen = tab.hasCompletedInitialOpen
+        )
+        val transferId = PdfTabTransferStore.putSingle(payload)
+
+        fun buildDestIntent(attachGrant: Boolean): Intent = if (toPrimary) {
+            DocumentTaskRouter.buildPrimaryWindowIntent(
+                context = this,
+                family = DocumentViewerFamily.PDF,
+                action = DocumentTaskRouter.ACTION_PRIMARY_COMMAND
+            )
+        } else {
+            DocumentTaskRouter.buildDetachedWindowIntent(
+                context = this,
+                family = DocumentViewerFamily.PDF,
+                windowId = UUID.randomUUID().toString()
+            )
+        }.apply {
+            putExtra(DocumentTaskRouter.EXTRA_TRANSFER_ID, transferId)
+            putExtra(DocumentTaskRouter.EXTRA_DOCUMENT_URI, tab.uri.toString())
+            if (attachGrant) {
+                DocumentTaskRouter.attachContentUriGrant(this@PdfViewerActivity, this, tab.uri, includeWrite = false)
+            }
+        }
+
+        // Only attach external URI grant if file is NOT already cached in private cache.
+        val shouldAttachGrant = leasedSource?.cachedFile == null
+        var launched = false
+        try {
+            startActivity(buildDestIntent(attachGrant = shouldAttachGrant))
+            launched = true
+        } catch (_: SecurityException) {
+            if (shouldAttachGrant) {
+                // Provider rejected URI re-grant: reclaim transfer, copy into private cache, retry!
+                val reclaimed = PdfTabTransferStore.claim(transferId)
+                val restoredSource = reclaimed?.first?.firstOrNull()?.loadedSource ?: leasedSource
+                tab.loadedSource = restoredSource
+                tab.unlockedPassword = savedPassword
+                lifecycleScope.launch {
+                    val cached = runCatching {
+                        PdfSourceLoader.copyUriToPrivateCache(
+                            this@PdfViewerActivity,
+                            tab.uri,
+                            tab.displayName,
+                            tab.displayPath,
+                            tab.fileSize
+                        )
+                    }.getOrNull()
+                    if (isDestroyed || isFinishing || sessionVm.findTab(tab.tabId) == null) {
+                        cached?.close()
+                        return@launch
+                    }
+                    if (cached != null) {
+                        tab.loadedSource?.close()
+                        tab.loadedSource = cached
+                        tab.cachedFilePathHint = cached.cachedFile?.absolutePath
+                        completeTransferTab(tab, toPrimary, promotedNotice)
+                    } else {
+                        Toast.makeText(
+                            this@PdfViewerActivity,
+                            R.string.pdf_viewer_error_permission_expired,
+                            Toast.LENGTH_LONG
+                        ).show()
+                        if (sessionVm.activeTabId == tab.tabId) {
+                            renderActiveTab(triggerOpenIfNeeded = true)
+                        }
+                    }
+                }
+                return
+            }
+        } catch (e: Exception) {
+            AppLogStore.logError(this, "PDF", "Failed to launch transfer window", e)
+        }
+
+        if (!launched) {
+            // Rollback cleanly so the user NEVER loses their open tab!
+            val reclaimed = PdfTabTransferStore.claim(transferId)
+            tab.loadedSource = reclaimed?.first?.firstOrNull()?.loadedSource ?: leasedSource
+            tab.unlockedPassword = savedPassword
+            Toast.makeText(this, R.string.pdf_viewer_error_open_failed, Toast.LENGTH_SHORT).show()
+            if (wasActive) {
+                renderActiveTab(triggerOpenIfNeeded = true)
+            }
+            return
+        }
+
+        if (promotedNotice) {
+            Toast.makeText(this, R.string.doc_tab_promoted_primary, Toast.LENGTH_SHORT).show()
+        }
+
+        val currentIdx = sessionVm.tabs.indexOfFirst { it.tabId == tab.tabId }
+        if (currentIdx < 0) return
+        val nextIdx = DocumentTabLogic.computeNextActiveIndexAfterClose(
+            size = sessionVm.tabs.size,
+            closingIndex = currentIdx,
+            currentActiveIndex = sessionVm.activeIndex()
+        )
+        sessionVm.tabs.removeAt(currentIdx)
+
+        if (nextIdx < 0 || sessionVm.tabs.isEmpty()) {
+            if (!wasActive) resetTransientReaderUi()
+            if (registeredLiveWindow) {
+                DocumentTaskRouter.unregisterPdfLiveWindow(this, taskId)
+                registeredLiveWindow = false
+            }
+            // Detached window closing via reintegrate MUST NOT clear Primary's session!
+            if (isTaskRoot) finishAndRemoveTask() else finish()
+            return
+        }
+
+        val nextTab = sessionVm.tabs[nextIdx]
+        if (wasActive) {
+            sessionVm.activeTabId = nextTab.tabId
+            renderTabBar(scrollToActive = true)
+            renderActiveTab(triggerOpenIfNeeded = true)
+        } else {
+            sessionVm.activeTabId = nextTab.tabId
+            renderTabBar(scrollToActive = false)
+            updateTaskLabelForActiveTab()
+        }
+        publishLiveWindowState(persistSession = true)
+    }
+
+    private fun closeWindowWithoutClearingSession() {
+        if (registeredLiveWindow) {
+            DocumentTaskRouter.unregisterPdfLiveWindow(this, taskId)
+            registeredLiveWindow = false
+        }
+        if (isTaskRoot) finishAndRemoveTask() else finish()
+    }
+
+    private fun resetTransientReaderUi() {
+        dismissActiveDialog()
+        dismissResumePill(immediate = true)
+        if (isSearchMode) exitSearchMode()
+        setSpeedDialOpen(false)
+        currentSelection = null
+        binding.selectionActionCard.isVisible = false
+        zoomPillJob?.cancel()
+        isZoomPillHiding = false
+        binding.zoomPillCard.animate().cancel()
+        binding.zoomPillCard.isVisible = false
+        binding.fastScrollerView.resetAndHide()
+        binding.pdfReaderView.release()
+    }
+
+    private fun captureActiveViewport() {
+        val active = sessionVm.activeTab() ?: return
+        if (!::binding.isInitialized) return
+        val snap = binding.pdfReaderView.captureViewportSnapshot() ?: return
+        active.viewport = snap
+        active.currentPageIndex = snap.pageIndex
+        active.displayMode = snap.displayMode
+        active.coverPage = snap.coverPage
+    }
+
+    // endregion
+
+    // region Active Tab Rendering & Async Loading
+
+    private fun renderTabBar(scrollToActive: Boolean) {
+        if (!::tabAdapter.isInitialized) return
+        val activeId = sessionVm.activeTabId
+        val items = sessionVm.tabs.map { tab ->
+            DocumentTabUiItem(
+                tabId = tab.tabId,
+                title = tab.displayName,
+                iconRes = R.drawable.document_icon_white_24dp,
+                isActive = tab.tabId == activeId,
+                isModified = false
+            )
+        }
+        tabAdapter.submitList(items) {
+            if (scrollToActive && ::binding.isInitialized) {
+                val idx = sessionVm.activeIndex()
+                if (idx in items.indices) {
+                    binding.pdfTabBarRecyclerView.smoothScrollToPosition(idx)
+                }
+            }
+        }
+        updateTaskLabelForActiveTab()
+    }
+
+    private fun renderActiveTab(triggerOpenIfNeeded: Boolean) {
+        val tab = sessionVm.activeTab() ?: return
+        PdfEnginePool.pin(sessionVm.windowId, tab.tabId)
+
+        binding.titleText.text = tab.displayName
+        binding.shareButton.isEnabled = !tab.isPermissionError
+        binding.shareButton.alpha = if (tab.isPermissionError) 0.38f else 1f
+        updateTaskLabelForActiveTab()
+
+        // 1. Password locked state
+        if (tab.awaitingPassword && tab.loadedSource != null) {
+            binding.subtitleText.isVisible = false
+            binding.loadingContainer.isVisible = false
+            binding.mainFabCard.isVisible = false
+            binding.errorContainer.isVisible = true
+            binding.errorText.text = getString(R.string.pdf_viewer_password_locked_hint)
+            binding.errorOpenWithButton.isVisible = false
+            binding.passwordUnlockButton.isVisible = true
+            setChromeVisible(true)
+            showPasswordDialog(tab, tab.loadedSource!!, isWrongPassword = tab.wrongPasswordLastAttempt)
+            return
+        }
+
+        // 2. Error state
+        if (!tab.isHealthy && tab.errorMessage != null) {
+            showTabErrorUi(tab)
+            return
+        }
+
+        // 3. Engine already open in PdfEnginePool -> bind immediately with preserved viewport!
+        val openEngine = PdfEnginePool.get(sessionVm.windowId, tab.tabId)
+        val source = tab.loadedSource
+        if (openEngine != null && source != null) {
+            bindEngineToUi(tab, source, openEngine, showResumeIfApplicable = false)
+            return
+        }
+
+        // 4. Loading state or trigger lazy load / reopen
+        showTabLoadingUi(tab)
+        if (!triggerOpenIfNeeded) return
+        if (tab.isLoading) return
+        if (source != null) {
+            openDocumentWithPassword(tab, source, tab.unlockedPassword)
+        } else {
+            startLoadingTab(tab)
+        }
+    }
+
+    private fun showTabLoadingUi(tab: PdfTabState) {
+        binding.subtitleText.isVisible = false
+        binding.errorContainer.isVisible = false
+        binding.passwordUnlockButton.isVisible = false
+        binding.mainFabCard.isVisible = false
+        binding.loadingContainer.isVisible = true
+        if (tab.downloadBytesRead > 0L) {
+            binding.loadingProgressBar.isVisible = true
+            val permille = PdfViewportMath.computeStreamingPermille(tab.downloadBytesRead, tab.downloadTotalBytes)
+            if (permille >= 0) {
+                binding.loadingProgressBar.isIndeterminate = false
+                binding.loadingProgressBar.max = 1000
+                binding.loadingProgressBar.progress = permille
+                val pct = (permille / 10).coerceIn(0, 100)
+                binding.loadingText.text = getString(R.string.pdf_viewer_downloading_percent_format, pct)
+            } else {
+                binding.loadingProgressBar.isIndeterminate = true
+                binding.loadingText.text = getString(
+                    R.string.pdf_viewer_downloading_bytes_format,
+                    Formatter.formatShortFileSize(this, tab.downloadBytesRead)
+                )
+            }
+        } else {
+            binding.loadingProgressBar.isVisible = false
+            binding.loadingText.text = getString(R.string.pdf_viewer_loading)
+        }
+    }
+
+    private fun showTabErrorUi(tab: PdfTabState) {
+        binding.subtitleText.isVisible = false
+        binding.loadingContainer.isVisible = false
+        binding.mainFabCard.isVisible = false
+        binding.errorText.text = tab.errorMessage ?: getString(R.string.pdf_viewer_error_open_failed)
+        binding.errorOpenWithButton.isVisible = tab.canOpenWithOnError
+        binding.passwordUnlockButton.isVisible = false
+        binding.shareButton.isEnabled = !tab.isPermissionError
+        binding.shareButton.alpha = if (tab.isPermissionError) 0.38f else 1f
+        binding.errorContainer.isVisible = true
+        setChromeVisible(true)
+    }
+
+    private fun startLoadingTab(tab: PdfTabState) {
+        tab.cancelAsyncJobs()
+        val gen = tab.loadGen
+        tab.isLoading = true
+        tab.isHealthy = true
+        tab.errorMessage = null
+        tab.isPermissionError = false
+        tab.downloadBytesRead = 0L
+        tab.downloadTotalBytes = -1L
+
+        if (sessionVm.activeTabId == tab.tabId) {
+            showTabLoadingUi(tab)
+        }
+
+        // Reuse surviving cached file from LMKD restore ONLY if strictly inside our private cache dir
+        val hintPath = tab.cachedFilePathHint
+        if (hintPath != null) {
+            val f = File(hintPath)
+            val cacheRootCanonical = runCatching {
+                File(cacheDir, "pdf_viewer").canonicalPath + File.separator
+            }.getOrNull()
+            val fileCanonical = runCatching { f.canonicalPath }.getOrNull()
+            val isSafePrivateCache = cacheRootCanonical != null &&
+                fileCanonical != null &&
+                fileCanonical.startsWith(cacheRootCanonical)
+            if (isSafePrivateCache && f.isFile && f.canRead() && f.length() > 0L) {
+                PdfSourceLoader.registerActiveCachePath(f.absolutePath)
+                val restoredSource = LoadedPdfSource(
+                    originalUri = tab.uri,
+                    displayName = tab.displayName,
+                    displayPath = tab.displayPath,
+                    fileSize = if (tab.fileSize > 0L) tab.fileSize else f.length(),
+                    cachedFile = f,
+                    pfdProvider = { android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
+                )
+                tab.loadedSource = restoredSource
+                tab.isLoading = false
+                if (sessionVm.activeTabId == tab.tabId) {
+                    openDocumentWithPassword(tab, restoredSource, tab.unlockedPassword)
+                }
+                return
+            } else {
+                tab.cachedFilePathHint = null
+            }
+        }
+
+        val appCtx = applicationContext
+        tab.loadJob = lifecycleScope.launch {
+            val loadedRef = AtomicReference<LoadedPdfSource?>(null)
+            try {
+                val source = PdfSourceLoader.load(
+                    context = appCtx,
+                    uri = tab.uri,
+                    extraDisplayName = tab.displayName,
+                    extraDisplayPath = tab.displayPath,
+                    extraFileSize = tab.fileSize,
+                    resultSlot = loadedRef,
+                    onProgress = { read, total ->
+                        tab.downloadBytesRead = read
+                        tab.downloadTotalBytes = total
+                        runOnUiThread {
+                            if (isDestroyed || isFinishing || tab.loadGen != gen) return@runOnUiThread
+                            if (sessionVm.activeTabId == tab.tabId) {
+                                showTabLoadingUi(tab)
+                            }
+                        }
+                    }
+                ).also { loadedRef.set(it) }
+
+                if (!isActive || isDestroyed || isFinishing || tab.loadGen != gen ||
+                    sessionVm.findTab(tab.tabId) == null
+                ) {
+                    loadedRef.getAndSet(null)?.close()
+                    return@launch
+                }
+                tab.loadedSource = source
+                tab.cachedFilePathHint = source.cachedFile?.absolutePath
+                tab.displayName = source.displayName
+                if (!source.displayPath.isNullOrBlank()) tab.displayPath = source.displayPath
+                if (source.fileSize >= 0L) tab.fileSize = source.fileSize
+                loadedRef.set(null)
+                tab.isLoading = false
+
+                renderTabBar(scrollToActive = false)
+                // Only open PdfDocumentEngine eagerly if this tab is still the active tab!
+                if (sessionVm.activeTabId == tab.tabId) {
+                    binding.titleText.text = source.displayName
+                    openDocumentWithPassword(tab, source, tab.unlockedPassword)
+                }
+            } catch (e: CancellationException) {
+                loadedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                throw e
+            } catch (_: SecurityException) {
+                loadedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                if (isDestroyed || isFinishing || tab.loadGen != gen) return@launch
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Expired or denied URI permission loading PDF: ${tab.displayPath ?: tab.uri}"
+                )
+                markTabError(tab, getString(R.string.pdf_viewer_error_permission_expired), canOpenWith = false)
+            } catch (e: Exception) {
+                loadedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                if (isDestroyed || isFinishing || tab.loadGen != gen) return@launch
+                AppLogStore.logError(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Failed to load PDF: ${tab.displayPath ?: tab.uri}",
+                    e
+                )
+                markTabError(tab, e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
+            }
+        }
+    }
+
+    private fun openDocumentWithPassword(tab: PdfTabState, source: LoadedPdfSource, password: String?) {
+        tab.openJob?.cancel()
+        val gen = ++tab.loadGen
+        tab.isLoading = true
+        tab.awaitingPassword = false
+        tab.isHealthy = true
+        tab.errorMessage = null
+
+        if (sessionVm.activeTabId == tab.tabId) {
+            showTabLoadingUi(tab)
+        }
+
+        tab.openJob = lifecycleScope.launch {
+            val openedRef = AtomicReference<PdfDocumentEngine?>(null)
+            try {
+                val key = PdfReadingStateStore.computeKey(
+                    source.originalUri,
+                    source.displayPath,
+                    source.fileSize
+                )
+                val fallbackKey = tab.fallbackStateKey?.takeIf { it != key }
+                val saved = if (!tab.hasCompletedInitialOpen && tab.viewport == null) {
+                    withContext(Dispatchers.IO) {
+                        val primary = PdfReadingStateStore.load(this@PdfViewerActivity, key)
+                        val fallback = if (fallbackKey != null) {
+                            PdfReadingStateStore.load(this@PdfViewerActivity, fallbackKey)
+                        } else {
+                            null
+                        }
+                        PdfLauncherLogic.pickBestSavedState(primary, fallback)
+                    }
+                } else {
+                    null
+                }
+                val pageHint = tab.viewport?.pageIndex ?: saved?.lastPageIndex ?: tab.currentPageIndex
+                val opened = withContext(Dispatchers.IO) {
+                    PdfDocumentEngine.open(
+                        pfdProvider = source.pfdProvider,
+                        password = password,
+                        appContext = applicationContext,
+                        initialPageHint = pageHint
+                    ).also { openedRef.set(it) }
+                }
+
+                if (!isActive || isDestroyed || isFinishing || tab.loadGen != gen ||
+                    sessionVm.findTab(tab.tabId) == null
+                ) {
+                    openedRef.getAndSet(null)?.close()
+                    return@launch
+                }
+
+                val isStillActive = sessionVm.activeTabId == tab.tabId
+                openedRef.set(null)
+                tab.isLoading = false
+                tab.unlockedPassword = password
+                tab.stateKey = key
+                tab.pageCount = opened.pageCount
+                val resolvedIdentity = DocumentTaskRouter.computeIdentity(
+                    context = this@PdfViewerActivity,
+                    uri = source.originalUri,
+                    displayPath = source.displayPath
+                )
+                tab.identity = resolvedIdentity
+                tab.isHealthy = true
+                tab.isPermissionError = false
+                tab.errorMessage = null
+
+                val firstTimeOpen = !tab.hasCompletedInitialOpen
+                if (firstTimeOpen && saved != null && tab.viewport == null) {
+                    tab.supersedeStateKey = fallbackKey
+                    tab.displayMode = saved.displayMode
+                    tab.coverPage = saved.coverPage
+                    tab.currentPageIndex = saved.lastPageIndex.coerceIn(0, opened.pageCount - 1)
+                } else {
+                    tab.currentPageIndex = tab.currentPageIndex.coerceIn(0, opened.pageCount - 1)
+                }
+                tab.hasCompletedInitialOpen = true
+
+                if (tab.supersedeStateKey != null) {
+                    persistReadingStateAsync(tab)
+                }
+                publishLiveWindowState(persistSession = true)
+
+                if (isStillActive) {
+                    PdfEnginePool.put(sessionVm.windowId, tab.tabId, opened, pinActive = true)
+                    bindEngineToUi(tab, source, opened, showResumeIfApplicable = firstTimeOpen && tab.viewport == null)
+                } else {
+                    // User already switched away while opening: close immediately instead of evicting
+                    // another visible window's engine; tab will reopen fast from LoadedPdfSource on tap.
+                    opened.close()
+                }
+
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Opened PDF (${opened.pageCount} pages): ${source.displayPath ?: source.displayName}"
+                )
+            } catch (e: CancellationException) {
+                openedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                throw e
+            } catch (e: PdfPasswordRequiredException) {
+                openedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                if (isDestroyed || isFinishing || tab.loadGen != gen) return@launch
+                if (!PdfDocumentEngine.supportsPasswordOnDevice()) {
+                    markTabError(tab, getString(R.string.pdf_viewer_error_password_unsupported))
+                } else {
+                    tab.awaitingPassword = true
+                    tab.wrongPasswordLastAttempt = e.isWrongPassword
+                    if (sessionVm.activeTabId == tab.tabId) {
+                        renderActiveTab(triggerOpenIfNeeded = false)
+                    }
+                }
+            } catch (_: SecurityException) {
+                openedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                if (isDestroyed || isFinishing || tab.loadGen != gen) return@launch
+                AppLogStore.logActivity(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Expired or denied URI permission opening PDF: ${source.displayPath ?: source.originalUri}"
+                )
+                markTabError(tab, getString(R.string.pdf_viewer_error_permission_expired), canOpenWith = false)
+            } catch (e: Exception) {
+                openedRef.getAndSet(null)?.close()
+                if (tab.loadGen == gen) tab.isLoading = false
+                if (isDestroyed || isFinishing || tab.loadGen != gen) return@launch
+                AppLogStore.logError(
+                    this@PdfViewerActivity,
+                    "PDF",
+                    "Failed to open PDF: ${source.displayPath ?: source.originalUri}",
+                    e
+                )
+                markTabError(tab, e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
+            }
+        }
+    }
+
+    private fun bindEngineToUi(
+        tab: PdfTabState,
+        source: LoadedPdfSource,
+        opened: PdfDocumentEngine,
+        showResumeIfApplicable: Boolean
+    ) {
+        binding.loadingContainer.isVisible = false
+        binding.errorContainer.isVisible = false
+        binding.passwordUnlockButton.isVisible = false
+        binding.mainFabCard.isVisible = true
+        if (isChromeVisible) {
+            binding.fabSpeedDialContainer.animate().cancel()
+            binding.fabSpeedDialContainer.isVisible = true
+            binding.fabSpeedDialContainer.alpha = 1f
+            binding.fabSpeedDialContainer.translationY = 0f
+        }
+        binding.titleText.text = source.displayName
+        updateSubtitle(opened.pageCount, source.fileSize, tab.currentPageIndex)
+
+        val snap = tab.viewport
+        binding.pdfReaderView.bind(
+            engine = opened,
+            scope = lifecycleScope,
+            mode = tab.displayMode,
+            coverPage = tab.coverPage,
+            initialPage = tab.currentPageIndex,
+            initialViewport = snap
+        )
+        if (isSearchMode && searchMatchesByPage.isNotEmpty()) {
+            binding.pdfReaderView.setSearchResultsMap(
+                matchesByPage = LinkedHashMap(searchMatchesByPage),
+                active = activeMatchRef,
+                scrollToActive = false
+            )
+        }
+        binding.fastScrollerView.updatePosition(
+            scrollFraction = if (opened.pageCount > 1) {
+                tab.currentPageIndex.toFloat() / (opened.pageCount - 1)
+            } else 0f,
+            pageOneBased = tab.currentPageIndex + 1,
+            pageCount = opened.pageCount,
+            show = opened.pageCount > 1
+        )
+        if (showResumeIfApplicable && tab.currentPageIndex > 0) {
+            showResumePill(tab.currentPageIndex + 1)
+        }
+    }
+
+    private fun markTabError(tab: PdfTabState, message: String, canOpenWith: Boolean = true) {
+        tab.isHealthy = false
+        tab.isPermissionError = !canOpenWith
+        tab.errorMessage = message
+        tab.canOpenWithOnError = canOpenWith
+        tab.awaitingPassword = false
+        publishLiveWindowState(persistSession = false)
+        if (sessionVm.activeTabId == tab.tabId) {
+            showTabErrorUi(tab)
+        }
+    }
+
+    private fun activeEngine(): PdfDocumentEngine? {
+        val active = sessionVm.activeTab() ?: return null
+        return PdfEnginePool.get(sessionVm.windowId, active.tabId)
+    }
+
+    // endregion
+
+    // region Live Window & Session Publishing
+
+    private fun publishLiveWindowState(persistSession: Boolean) {
+        val liveTabs = sessionVm.tabs.mapNotNull { tab ->
+            val key = tab.identity.canonicalKey
+            if (key.isBlank()) null
+            else LiveTabRecord(
+                tabId = tab.tabId,
+                canonicalKey = key,
+                inode = tab.identity.inode,
+                fallbackStateKey = tab.stateKey ?: tab.fallbackStateKey,
+                healthy = tab.isHealthy
+            )
+        }
+        if (liveTabs.isNotEmpty()) {
+            registeredLiveWindow = true
+            DocumentTaskRouter.registerPdfLiveWindow(
+                context = this,
+                record = LiveWindowRecord(
+                    taskId = taskId,
+                    windowId = sessionVm.windowId,
+                    family = DocumentViewerFamily.PDF,
+                    isPrimary = !isDetachedWindow,
+                    activeTabId = sessionVm.activeTabId,
+                    tabs = liveTabs,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+        }
+        if (persistSession && !isDetachedWindow) {
+            val savedEntries = sessionVm.tabs.mapNotNull { tab ->
+                if (tab.uri == Uri.EMPTY) null
+                else SavedPdfTabEntry(
+                    uriString = tab.uri.toString(),
+                    displayPath = tab.displayPath,
+                    displayName = tab.displayName,
+                    fileSize = tab.fileSize,
+                    fallbackStateKey = tab.stateKey ?: tab.fallbackStateKey,
+                    canonicalKey = tab.identity.canonicalKey
+                )
+            }
+            val activeIdx = sessionVm.activeIndex().coerceAtLeast(0)
+            val activeKey = sessionVm.activeTab()?.identity?.canonicalKey
+            PdfTabSessionStore.saveSessionAsync(this, savedEntries, activeIdx, activeKey)
+        }
+    }
+
+    // endregion
+
+    // region Setup & UI Chrome
 
     private fun isNightModeActive(): Boolean =
         (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -306,17 +1799,24 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         }
     }
 
+    /**
+     * Constant combined chrome height (floating top pill + 6dp gap + 36dp pill tab strip).
+     * Used uniformly across docTop, zoomPill, fastScroller, and chrome hide shift so toggling
+     * fullscreen chrome NEVER causes any document shift or page jump.
+     */
+    private fun resolveTopChromeHeightPx(): Int {
+        val density = resources.displayMetrics.density
+        return resolveActionBarHeightPx() + (42f * density).roundToInt()
+    }
+
     private fun setupInsets() {
         val density = resources.displayMetrics.density
         val baseTopPad = (8 * density).roundToInt()
         val baseBottomPad = (16 * density).roundToInt()
-        val baseTopSidePad = (12 * density).roundToInt()
         val baseFabSidePad = (16 * density).roundToInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
-            val pillHeight = resolveActionBarHeightPx()
-            // Use getInsetsIgnoringVisibility so hiding/showing system bars on tap or scroll
-            // NEVER changes document padding or triggers a layout rebuild / page jump!
+            val topChromeHeight = resolveTopChromeHeightPx()
             val stableBars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
@@ -337,9 +1837,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             )
 
             binding.topBarWrapper.updatePadding(
-                left = stableBars.left + baseTopSidePad,
+                left = stableBars.left,
                 top = stableBars.top + baseTopPad,
-                right = stableBars.right + baseTopSidePad
+                right = stableBars.right
             )
             binding.fabSpeedDialContainer.updatePadding(
                 right = stableBars.right + baseFabSidePad,
@@ -347,7 +1847,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             )
 
             val zoomLp = binding.zoomPillCard.layoutParams as android.widget.FrameLayout.LayoutParams
-            zoomLp.topMargin = stableBars.top + pillHeight + (14 * density).roundToInt()
+            zoomLp.topMargin = stableBars.top + topChromeHeight + (14 * density).roundToInt()
             binding.zoomPillCard.layoutParams = zoomLp
 
             val resumeLp = binding.resumePillCard.layoutParams as android.widget.FrameLayout.LayoutParams
@@ -359,11 +1859,11 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             selLp.bottomMargin = stableBars.bottom + (88 * density).roundToInt()
             binding.selectionActionCard.layoutParams = selLp
 
-            val docTop = stableBars.top + pillHeight + (20 * density).roundToInt()
+            val docTop = stableBars.top + topChromeHeight + (20 * density).roundToInt()
             val docBottom = stableBars.bottom + (28 * density).roundToInt()
             binding.pdfReaderView.setDocumentPadding(docTop, docBottom, stableBars.left, stableBars.right)
             binding.fastScrollerView.setTrackInsets(
-                topPx = stableBars.top + pillHeight + (24 * density).roundToInt(),
+                topPx = stableBars.top + topChromeHeight + (24 * density).roundToInt(),
                 bottomPx = stableBars.bottom + (92 * density).roundToInt(),
                 endPx = stableBars.right
             )
@@ -372,23 +1872,92 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun setupTopBar() {
-        binding.backButton.setOnClickListener { finish() }
+        binding.backButton.setOnClickListener { handleWindowBack() }
         binding.shareButton.setOnClickListener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             sharePdf()
         }
-        binding.moreButton.setOnClickListener {
-            showOverflowActionSheet()
+        binding.moreButton.setOnClickListener { showOverflowActionSheet() }
+    }
+
+    private fun setupTabBar() {
+        tabAdapter = DocumentTabBarAdapter(
+            floatingOverCanvas = true,
+            onSelectTab = { tabId -> selectTab(tabId) },
+            onCloseTab = { tabId -> closeTab(tabId) },
+            onLongClickTab = { tabId -> showTabLongPressSheet(tabId) }
+        )
+        binding.pdfTabBarRecyclerView.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        (binding.pdfTabBarRecyclerView.itemAnimator as? SimpleItemAnimator)?.supportsChangeAnimations = false
+        binding.pdfTabBarRecyclerView.adapter = tabAdapter
+    }
+
+    private fun showTabLongPressSheet(tabId: String) {
+        val tab = sessionVm.findTab(tabId) ?: return
+        dismissActiveDialog()
+        val eng = PdfEnginePool.get(sessionVm.windowId, tab.tabId)
+        val subtitleParts = mutableListOf<String>()
+        val pages = eng?.pageCount ?: tab.pageCount
+        if (pages > 0) {
+            subtitleParts += getString(R.string.pdf_viewer_subtitle_page_format, tab.currentPageIndex + 1, pages)
         }
+        if (tab.fileSize > 0L) {
+            subtitleParts += Formatter.formatShortFileSize(this, tab.fileSize)
+        }
+        val showMultiTabActions = sessionVm.tabs.size >= 2
+        val showReintegrate = isDetachedWindow &&
+            DocumentTaskRouter.hasLivePrimaryWindow(this, DocumentViewerFamily.PDF)
+
+        val builder = Md3ActionSheetDialog.builder(this)
+            .title(tab.displayName)
+            .subtitle(subtitleParts.joinToString(" · ").takeIf { it.isNotEmpty() })
+
+        if (showMultiTabActions || showReintegrate) {
+            builder.group {
+                if (showMultiTabActions) {
+                    action(
+                        titleRes = R.string.doc_tab_open_in_new_window,
+                        iconRes = R.drawable.ic_pdf_open_in_new_24dp,
+                        onClick = { detachTabToNewWindow(tab.tabId) }
+                    )
+                }
+                if (showReintegrate) {
+                    action(
+                        titleRes = R.string.doc_tab_reintegrate_primary,
+                        iconRes = R.drawable.ic_pdf_arrow_back_24dp,
+                        onClick = { reintegrateTabToPrimary(tab.tabId) }
+                    )
+                }
+            }
+        }
+        builder.group {
+            action(
+                titleRes = R.string.doc_tab_close_this,
+                iconRes = R.drawable.close_icon_control_normal_24dp,
+                onClick = { closeTab(tab.tabId) }
+            )
+            if (showMultiTabActions) {
+                action(
+                    titleRes = R.string.doc_tab_close_others,
+                    iconRes = R.drawable.close_icon_control_normal_24dp,
+                    onClick = { closeOtherTabs(tab.tabId) }
+                )
+            }
+        }
+        activeDialog = builder.show()
     }
 
     private fun showOverflowActionSheet() {
-        val src = loadedSource
-        val eng = engine
+        val tab = sessionVm.activeTab() ?: return
+        val src = tab.loadedSource
+        val eng = activeEngine()
         val hasDoc = eng != null
+        dismissActiveDialog()
+
         val sub = if (eng != null && src != null) {
             val parts = mutableListOf(
-                getString(R.string.pdf_viewer_subtitle_page_format, currentPageIndex + 1, eng.pageCount)
+                getString(R.string.pdf_viewer_subtitle_page_format, tab.currentPageIndex + 1, eng.pageCount)
             )
             if (src.fileSize > 0L) {
                 parts += Formatter.formatShortFileSize(this, src.fileSize)
@@ -397,14 +1966,24 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         } else {
             null
         }
-        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(this)
-            .title(src?.displayName ?: binding.titleText.text.ifBlank { getString(R.string.menu_more_options) })
+        val showReintegrate = isDetachedWindow &&
+            DocumentTaskRouter.hasLivePrimaryWindow(this, DocumentViewerFamily.PDF)
+
+        val builder = Md3ActionSheetDialog.builder(this)
+            .title(src?.displayName ?: tab.displayName)
             .subtitle(sub)
             .group {
+                if (showReintegrate) {
+                    action(
+                        titleRes = R.string.doc_tab_reintegrate_primary,
+                        iconRes = R.drawable.ic_pdf_arrow_back_24dp,
+                        onClick = { reintegrateTabToPrimary(tab.tabId) }
+                    )
+                }
                 action(
                     titleRes = R.string.pdf_viewer_action_open_with,
                     iconRes = R.drawable.ic_pdf_open_in_new_24dp,
-                    enabled = !isPermissionError,
+                    enabled = !tab.isPermissionError,
                     onClick = { openWithExternalApp() }
                 )
                 action(
@@ -412,7 +1991,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     iconRes = R.drawable.save_icon_control_normal_24dp,
                     enabled = src != null,
                     onClick = {
-                        val name = src?.displayName ?: "document.pdf"
+                        sessionVm.pendingSaveAsTabId = tab.tabId
+                        val name = src?.displayName ?: tab.displayName
                         saveAsLauncher.launch(if (name.endsWith(".pdf", true)) name else "$name.pdf")
                     }
                 )
@@ -431,7 +2011,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     onClick = { showPropertiesDialog() }
                 )
             }
-            .show()
+        activeDialog = builder.show()
     }
 
     private fun setupSearchBar() {
@@ -467,9 +2047,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             setSpeedDialOpen(!isSpeedDialOpen)
         }
-        binding.speedDialScrim.setOnClickListener {
-            setSpeedDialOpen(false)
-        }
+        binding.speedDialScrim.setOnClickListener { setSpeedDialOpen(false) }
         binding.sdActionSearch.setOnClickListener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             setSpeedDialOpen(false)
@@ -478,10 +2056,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.sdActionThumbnails.setOnClickListener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             setSpeedDialOpen(false)
-            val eng = engine ?: return@setOnClickListener
+            val tab = sessionVm.activeTab() ?: return@setOnClickListener
+            val eng = activeEngine() ?: return@setOnClickListener
             dismissActiveDialog()
-            activeDialog = PdfThumbnailsSheet.show(this, eng, lifecycleScope, currentPageIndex) { pageIdx ->
-                binding.pdfReaderView.jumpToPage(pageIdx, notifyUserScroll = true)
+            activeDialog = PdfThumbnailsSheet.show(this, eng, lifecycleScope, tab.currentPageIndex) { pageIdx ->
+                if (sessionVm.activeTabId == tab.tabId) {
+                    binding.pdfReaderView.jumpToPage(pageIdx, notifyUserScroll = true)
+                }
             }
         }
         binding.sdActionGoToPage.setOnClickListener {
@@ -498,6 +2079,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             triggerHaptic(HapticFeedbackConstants.VIRTUAL_KEY)
             setSpeedDialOpen(false)
             val deg = binding.pdfReaderView.rotateClockwise90()
+            captureActiveViewport()
             Toast.makeText(
                 this,
                 getString(R.string.pdf_viewer_rotated_format, deg),
@@ -508,7 +2090,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     private fun speedDialItems(): List<View> {
         val list = mutableListOf<View>()
-        if (engine?.supportsSearch == true) {
+        if (activeEngine()?.supportsSearch == true) {
             list += binding.sdActionSearch
         }
         list += binding.sdActionThumbnails
@@ -520,16 +2102,14 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     private fun setSpeedDialOpen(open: Boolean) {
         if (isSpeedDialOpen == open) return
-        if (open && engine == null) return
+        if (open && activeEngine() == null) return
         isSpeedDialOpen = open
         val density = resources.displayMetrics.density
         val items = speedDialItems()
         val interp = FastOutSlowInInterpolator()
 
-        // Ensure chrome is visible when opening
         if (open) setChromeVisible(true)
 
-        // Rotate main FAB icon (+ <-> x) & swap tonal background smoothly
         binding.mainFabIcon.animate()
             .rotation(if (open) 45f else 0f)
             .setDuration(200L)
@@ -548,7 +2128,6 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.mainFabCard.setCardBackgroundColor(bgColor)
         binding.mainFabIcon.setColorFilter(fgColor)
 
-        // Scrim fade
         binding.speedDialScrim.animate().cancel()
         if (open) {
             binding.speedDialScrim.visibility = View.VISIBLE
@@ -561,7 +2140,6 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 .start()
         }
 
-        // Google Keep staggered vertical animation (bottom-to-top on open, top-to-bottom on close)
         items.forEachIndexed { idx, view ->
             view.animate().cancel()
             if (open) {
@@ -694,6 +2272,18 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             .start()
     }
 
+    private fun handleWindowBack() {
+        captureActiveViewport()
+        sessionVm.activeTab()?.let { persistReadingStateAsync(it) }
+        if (isTaskRoot) {
+            // Keep open tabs alive in Recents and return cleanly to the immediately preceding screen.
+            // If moveTaskToBack returns false (e.g. split-screen/freeform/DeX), stay open safely.
+            moveTaskToBack(true)
+        } else {
+            finish()
+        }
+    }
+
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -701,261 +2291,10 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     isSpeedDialOpen -> setSpeedDialOpen(false)
                     currentSelection != null -> binding.pdfReaderView.clearTextSelection()
                     isSearchMode -> exitSearchMode()
-                    else -> finish()
+                    else -> handleWindowBack()
                 }
             }
         })
-    }
-
-    private fun handleIncomingIntent(intent: Intent) {
-        val uri = intent.data
-        if (uri == null) {
-            showError(getString(R.string.pdf_viewer_error_invalid_uri))
-            return
-        }
-        sourceUri = uri
-
-        // Extract primitive extras safely (avoid crashing if an external app sent an unknown Parcelable).
-        val extraName = try { intent.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME) } catch (_: Throwable) { null }
-        val extraPath = try { intent.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
-        val extraSize = try { intent.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) } catch (_: Throwable) { -1L }
-        val extraFallbackKey = try {
-            intent.getStringExtra(PdfViewerContract.EXTRA_FALLBACK_STATE_KEY)
-        } catch (_: Throwable) {
-            null
-        }
-
-        val preliminaryName = extraName?.takeIf { it.isNotBlank() }
-            ?: uri.lastPathSegment?.substringAfterLast('/')
-            ?: getString(R.string.pdf_viewer_title)
-        binding.titleText.text = preliminaryName
-        binding.subtitleText.isVisible = false
-        updateTaskLabel(preliminaryName)
-
-        // Reset previous document and cancel any in-flight tasks if reloaded via onNewIntent
-        val gen = ++loadGen
-        dismissActiveDialog()
-        saveStateJob?.cancel()
-        persistReadingStateAsync()
-        stateKey = null
-        pendingFallbackStateKey = extraFallbackKey?.takeIf { it.isNotBlank() }
-        supersedeStateKey = null
-        isPermissionError = false
-        binding.shareButton.isEnabled = true
-        binding.shareButton.alpha = 1f
-        currentSelection = null
-        binding.selectionActionCard.isVisible = false
-        loadJob?.cancel()
-        openJob?.cancel()
-        searchJob?.cancel()
-        zoomPillJob?.cancel()
-        isZoomPillHiding = false
-        binding.zoomPillCard.animate().cancel()
-        binding.zoomPillCard.isVisible = false
-        if (isSearchMode) exitSearchMode()
-        setSpeedDialOpen(false)
-        setChromeVisible(true)
-        dismissResumePill(immediate = true)
-        binding.pdfReaderView.release()
-        engine?.close()
-        engine = null
-        loadedSource?.close()
-        loadedSource = null
-
-        binding.errorContainer.isVisible = false
-        binding.loadingContainer.isVisible = true
-        binding.loadingProgressBar.isVisible = false
-        binding.loadingText.text = getString(R.string.pdf_viewer_loading)
-        binding.mainFabCard.isVisible = false
-
-        loadJob = lifecycleScope.launch {
-            val loadedRef = AtomicReference<LoadedPdfSource?>(null)
-            try {
-                val source = PdfSourceLoader.load(
-                    context = this@PdfViewerActivity,
-                    uri = uri,
-                    extraDisplayName = extraName,
-                    extraDisplayPath = extraPath,
-                    extraFileSize = extraSize,
-                    resultSlot = loadedRef,
-                    onProgress = { read, total ->
-                        runOnUiThread {
-                            if (isDestroyed || isFinishing || loadGen != gen) return@runOnUiThread
-                            binding.loadingProgressBar.isVisible = true
-                            val permille = PdfViewportMath.computeStreamingPermille(read, total)
-                            if (permille >= 0) {
-                                binding.loadingProgressBar.isIndeterminate = false
-                                binding.loadingProgressBar.max = 1000
-                                binding.loadingProgressBar.progress = permille
-                                val pct = (permille / 10).coerceIn(0, 100)
-                                binding.loadingText.text = getString(
-                                    R.string.pdf_viewer_downloading_percent_format,
-                                    pct
-                                )
-                            } else {
-                                binding.loadingProgressBar.isIndeterminate = true
-                                binding.loadingText.text = getString(
-                                    R.string.pdf_viewer_downloading_bytes_format,
-                                    Formatter.formatShortFileSize(this@PdfViewerActivity, read)
-                                )
-                            }
-                        }
-                    }
-                ).also { loadedRef.set(it) }
-                if (!isActive || isDestroyed || isFinishing || loadGen != gen) {
-                    loadedRef.getAndSet(null)?.close()
-                    return@launch
-                }
-                loadedSource = source
-                loadedRef.set(null)
-                binding.titleText.text = source.displayName
-                updateTaskLabel(source.displayName)
-                openDocumentWithPassword(source, password = null)
-            } catch (e: CancellationException) {
-                loadedRef.getAndSet(null)?.close()
-                throw e
-            } catch (e: SecurityException) {
-                loadedRef.getAndSet(null)?.close()
-                if (isDestroyed || isFinishing || loadGen != gen) return@launch
-                AppLogStore.logActivity(
-                    this@PdfViewerActivity,
-                    "PDF",
-                    "Expired or denied URI permission loading PDF: ${extraPath ?: uri}"
-                )
-                showError(
-                    getString(R.string.pdf_viewer_error_permission_expired),
-                    canOpenWith = false
-                )
-            } catch (e: Exception) {
-                loadedRef.getAndSet(null)?.close()
-                if (isDestroyed || isFinishing || loadGen != gen) return@launch
-                AppLogStore.logError(
-                    this@PdfViewerActivity,
-                    "PDF",
-                    "Failed to load PDF: ${extraPath ?: uri}",
-                    e
-                )
-                showError(e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
-            }
-        }
-    }
-
-    private fun openDocumentWithPassword(source: LoadedPdfSource, password: String?) {
-        openJob?.cancel()
-        val gen = loadGen
-        binding.loadingContainer.isVisible = true
-        binding.loadingProgressBar.isVisible = false
-        binding.loadingText.text = getString(R.string.pdf_viewer_loading)
-        binding.errorContainer.isVisible = false
-
-        openJob = lifecycleScope.launch {
-            val openedRef = AtomicReference<PdfDocumentEngine?>(null)
-            try {
-                val key = PdfReadingStateStore.computeKey(
-                    source.originalUri,
-                    source.displayPath,
-                    source.fileSize
-                )
-                val fallbackKey = pendingFallbackStateKey?.takeIf { it != key }
-                val saved = withContext(Dispatchers.IO) {
-                    val primary = PdfReadingStateStore.load(this@PdfViewerActivity, key)
-                    val fallback = if (fallbackKey != null) {
-                        PdfReadingStateStore.load(this@PdfViewerActivity, fallbackKey)
-                    } else {
-                        null
-                    }
-                    PdfLauncherLogic.pickBestSavedState(primary, fallback)
-                }
-                val opened = withContext(Dispatchers.IO) {
-                    PdfDocumentEngine.open(
-                        pfdProvider = source.pfdProvider,
-                        password = password,
-                        appContext = applicationContext,
-                        initialPageHint = saved.lastPageIndex
-                    ).also { openedRef.set(it) }
-                }
-                if (!isActive || isDestroyed || isFinishing || loadGen != gen) {
-                    openedRef.getAndSet(null)?.close()
-                    return@launch
-                }
-                engine = opened
-                openedRef.set(null)
-                stateKey = key
-                supersedeStateKey = fallbackKey
-                pendingFallbackStateKey = null
-                currentDisplayMode = saved.displayMode
-                currentCoverPage = saved.coverPage
-                val initialPage = saved.lastPageIndex.coerceIn(0, opened.pageCount - 1)
-                currentPageIndex = initialPage
-
-                if (supersedeStateKey != null) {
-                    persistReadingStateAsync()
-                }
-
-                binding.loadingContainer.isVisible = false
-                binding.mainFabCard.isVisible = true
-                updateSubtitle(opened.pageCount, source.fileSize, initialPage)
-
-                binding.pdfReaderView.bind(
-                    engine = opened,
-                    scope = lifecycleScope,
-                    mode = currentDisplayMode,
-                    coverPage = currentCoverPage,
-                    initialPage = initialPage
-                )
-                binding.fastScrollerView.updatePosition(
-                    scrollFraction = if (opened.pageCount > 1) {
-                        initialPage.toFloat() / (opened.pageCount - 1)
-                    } else 0f,
-                    pageOneBased = initialPage + 1,
-                    pageCount = opened.pageCount,
-                    show = opened.pageCount > 1
-                )
-
-                if (initialPage > 0) {
-                    showResumePill(initialPage + 1)
-                }
-                AppLogStore.logActivity(
-                    this@PdfViewerActivity,
-                    "PDF",
-                    "Opened PDF (${opened.pageCount} pages): ${source.displayPath ?: source.displayName}"
-                )
-            } catch (e: CancellationException) {
-                openedRef.getAndSet(null)?.close()
-                throw e
-            } catch (e: PdfPasswordRequiredException) {
-                openedRef.getAndSet(null)?.close()
-                if (isDestroyed || isFinishing || loadGen != gen) return@launch
-                binding.loadingContainer.isVisible = false
-                if (!PdfDocumentEngine.supportsPasswordOnDevice()) {
-                    showError(getString(R.string.pdf_viewer_error_password_unsupported))
-                } else {
-                    showPasswordDialog(source, isWrongPassword = e.isWrongPassword)
-                }
-            } catch (e: SecurityException) {
-                openedRef.getAndSet(null)?.close()
-                if (isDestroyed || isFinishing || loadGen != gen) return@launch
-                AppLogStore.logActivity(
-                    this@PdfViewerActivity,
-                    "PDF",
-                    "Expired or denied URI permission opening PDF: ${source.displayPath ?: source.originalUri}"
-                )
-                showError(
-                    getString(R.string.pdf_viewer_error_permission_expired),
-                    canOpenWith = false
-                )
-            } catch (e: Exception) {
-                openedRef.getAndSet(null)?.close()
-                if (isDestroyed || isFinishing || loadGen != gen) return@launch
-                AppLogStore.logError(
-                    this@PdfViewerActivity,
-                    "PDF",
-                    "Failed to open PDF: ${source.displayPath ?: source.originalUri}",
-                    e
-                )
-                showError(e.localizedMessage ?: getString(R.string.pdf_viewer_error_open_failed))
-            }
-        }
     }
 
     private fun updateSubtitle(pageCount: Int, fileSize: Long, pageIdx: Int) {
@@ -968,30 +2307,46 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.subtitleText.isVisible = true
     }
 
-    private fun updateTaskLabel(title: String) {
+    private fun updateTaskLabelForActiveTab() {
+        val tab = sessionVm.activeTab() ?: return
         try {
+            val label = DocumentTabLogic.formatWindowRecentsLabel(
+                activeFileName = tab.displayName,
+                isActiveModified = false,
+                tabCount = sessionVm.tabs.size
+            )
+            val surfaceColor = resolveAttrColor(
+                com.google.android.material.R.attr.colorSurface,
+                Color.BLACK
+            )
+            val opaqueColor = surfaceColor or (0xFF shl 24)
             @Suppress("DEPRECATION")
-            val td = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ActivityManager.TaskDescription.Builder().setLabel(title).build()
-            } else {
-                ActivityManager.TaskDescription(title)
+            val td = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                    ActivityManager.TaskDescription.Builder()
+                        .setLabel(label)
+                        .setIcon(R.drawable.pdf_launcher_icon)
+                        .setPrimaryColor(opaqueColor)
+                        .build()
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ->
+                    ActivityManager.TaskDescription(label, R.drawable.pdf_launcher_icon, opaqueColor)
+                else ->
+                    ActivityManager.TaskDescription(label, null, opaqueColor)
             }
             setTaskDescription(td)
         } catch (_: Throwable) {
         }
     }
 
-    private fun showError(message: String, canOpenWith: Boolean = true) {
-        isPermissionError = !canOpenWith
-        binding.loadingContainer.isVisible = false
-        binding.mainFabCard.isVisible = false
-        binding.errorText.text = message
-        binding.errorOpenWithButton.isVisible = canOpenWith
-        binding.shareButton.isEnabled = canOpenWith
-        binding.shareButton.alpha = if (canOpenWith) 1f else 0.38f
-        binding.errorContainer.isVisible = true
-        setChromeVisible(true)
+    private fun dismissActiveDialog() {
+        try {
+            activeDialog?.dismiss()
+        } catch (_: Throwable) {
+        }
+        activeDialog = null
     }
+
+    // endregion
 
     // region PdfReaderView.Listener
 
@@ -1001,9 +2356,10 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         scrollFraction: Float,
         fromUserScroll: Boolean
     ) {
-        currentPageIndex = pageIndex
-        val fileSize = loadedSource?.fileSize ?: -1L
-        updateSubtitle(pageCount, fileSize, pageIndex)
+        val tab = sessionVm.activeTab() ?: return
+        tab.currentPageIndex = pageIndex
+        tab.pageCount = pageCount
+        updateSubtitle(pageCount, tab.loadedSource?.fileSize ?: tab.fileSize, pageIndex)
         binding.fastScrollerView.updatePosition(
             scrollFraction = scrollFraction,
             pageOneBased = pageIndex + 1,
@@ -1024,11 +2380,10 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.zoomPillText.text = "$pct%"
         zoomPillJob?.cancel()
         val gen = ++zoomPillGen
-        // Never cancel/restart the fade-in animator on every 120Hz pinch frame once visible.
         if (!binding.zoomPillCard.isVisible || isZoomPillHiding) {
             isZoomPillHiding = false
             binding.zoomPillCard.animate().cancel()
-            val hiddenShift = if (isChromeVisible) 0f else -resolveActionBarHeightPx().toFloat()
+            val hiddenShift = if (isChromeVisible) 0f else -resolveTopChromeHeightPx().toFloat()
             binding.zoomPillCard.translationY = hiddenShift
             if (!binding.zoomPillCard.isVisible) {
                 binding.zoomPillCard.alpha = 0f
@@ -1066,7 +2421,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     override fun onScrollDirectionChanged(scrollingDown: Boolean) {
-        if (isSearchMode || isSpeedDialOpen || engine == null) return
+        if (isSearchMode || isSpeedDialOpen || activeEngine() == null) return
         if (scrollingDown && isChromeVisible) {
             setChromeVisible(false)
         } else if (!scrollingDown && !isChromeVisible) {
@@ -1075,8 +2430,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     override fun onExternalLinkClicked(uri: Uri) {
+        dismissActiveDialog()
         val urlText = uri.toString()
-        MaterialAlertDialogBuilder(this)
+        activeDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pdf_viewer_open_link_title)
             .setMessage(urlText)
             .setNeutralButton(R.string.copy) { _, _ ->
@@ -1086,8 +2442,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             }
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.pdf_viewer_open_link_confirm) { _, _ ->
-                val intent = Intent(Intent.ACTION_VIEW, uri)
-                startActivitySafe(intent)
+                startActivitySafe(Intent(Intent.ACTION_VIEW, uri))
             }
             .show()
     }
@@ -1125,7 +2480,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     .setInterpolator(interp)
                     .start()
             }
-            if (engine != null) {
+            if (activeEngine() != null) {
                 binding.fabSpeedDialContainer.animate()
                     .translationY(0f)
                     .alpha(1f)
@@ -1140,7 +2495,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
-            val topShift = -(binding.topBarWrapper.height.takeIf { it > 0 } ?: 240).toFloat()
+            val fallbackHeight = resolveTopChromeHeightPx() + statusBarInsetTop +
+                (12f * resources.displayMetrics.density).roundToInt()
+            val topShift = -(binding.topBarWrapper.height.takeIf { it > 0 } ?: fallbackHeight).toFloat()
             binding.topBarWrapper.animate()
                 .translationY(topShift)
                 .alpha(0f)
@@ -1150,7 +2507,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 .start()
             if (binding.zoomPillCard.isVisible) {
                 binding.zoomPillCard.animate()
-                    .translationY(-resolveActionBarHeightPx().toFloat())
+                    .translationY(-resolveTopChromeHeightPx().toFloat())
                     .setDuration(200L)
                     .setInterpolator(interp)
                     .start()
@@ -1169,7 +2526,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     // region Search
 
     private fun enterSearchMode() {
-        val eng = engine ?: return
+        val eng = activeEngine() ?: return
         if (!eng.supportsSearch) {
             Toast.makeText(this, R.string.pdf_viewer_search_unsupported, Toast.LENGTH_SHORT).show()
             return
@@ -1180,6 +2537,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         binding.searchPillCard.isVisible = true
         binding.searchEditText.requestFocus()
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        @Suppress("DEPRECATION")
         imm.showSoftInput(binding.searchEditText, InputMethodManager.SHOW_IMPLICIT)
     }
 
@@ -1210,10 +2568,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             clearSearchResults()
             return
         }
-        val eng = engine ?: return
-        val startPage = currentPageIndex.coerceIn(0, eng.pageCount - 1)
+        val tab = sessionVm.activeTab() ?: return
+        val tabId = tab.tabId
+        val eng = activeEngine() ?: return
+        val startPage = tab.currentPageIndex.coerceIn(0, eng.pageCount - 1)
         searchJob = lifecycleScope.launch {
             delay(240L)
+            if (sessionVm.activeTabId != tabId) return@launch
             binding.searchProgress.isVisible = true
             binding.searchCounterText.isVisible = false
             searchMatchesByPage.clear()
@@ -1225,6 +2586,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             var lastSyncMs = 0L
 
             fun syncSearchUi(scrollToActive: Boolean) {
+                if (sessionVm.activeTabId != tabId) return
                 val flat = ArrayList<PdfSearchMatch>()
                 for (list in searchMatchesByPage.values) {
                     flat.addAll(list)
@@ -1251,10 +2613,8 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 lastSyncMs = SystemClock.elapsedRealtime()
             }
 
-            // Scan circularly starting from the current page so nearby hits appear immediately,
-            // keep per-page hits in an O(log P) TreeMap, and throttle UI list syncs during huge scans.
             for (offset in 0..<eng.pageCount) {
-                if (!isActive) return@launch
+                if (!isActive || sessionVm.activeTabId != tabId) return@launch
                 val page = (startPage + offset) % eng.pageCount
                 val pageMatches = eng.searchPage(page, trimmed)
                 if (pageMatches.isNotEmpty()) {
@@ -1269,6 +2629,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     }
                 }
             }
+            if (sessionVm.activeTabId != tabId) return@launch
             binding.searchProgress.isVisible = false
             if (dirtySinceSync) {
                 syncSearchUi(scrollToActive = false)
@@ -1311,9 +2672,10 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     // region Dialogs
 
-    private fun showPasswordDialog(source: LoadedPdfSource, isWrongPassword: Boolean) {
+    private fun showPasswordDialog(tab: PdfTabState, source: LoadedPdfSource, isWrongPassword: Boolean) {
         if (isFinishing || isDestroyed) return
         dismissActiveDialog()
+        val targetTabId = tab.tabId
         val dlgBinding = PdfTextInputDialogBinding.inflate(layoutInflater)
         dlgBinding.inputLayout.hint = getString(R.string.pdf_viewer_password_hint)
         dlgBinding.inputLayout.endIconMode =
@@ -1323,17 +2685,27 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         if (isWrongPassword) {
             dlgBinding.inputLayout.error = getString(R.string.pdf_viewer_password_wrong)
         }
-        val dialog = MaterialAlertDialogBuilder(this)
+        val allowDismissToSwitchTabs = sessionVm.tabs.size >= 2
+        val builder = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pdf_viewer_password_title)
             .setView(dlgBinding.root)
-            .setCancelable(false)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> finish() }
+            .setCancelable(allowDismissToSwitchTabs)
             .setPositiveButton(android.R.string.ok) { _, _ ->
-                // Never persist PDF passwords on disk.
                 val pw = dlgBinding.editText.text?.toString().orEmpty()
-                openDocumentWithPassword(source, pw)
+                val current = sessionVm.findTab(targetTabId) ?: return@setPositiveButton
+                openDocumentWithPassword(current, source, pw)
             }
-            .create()
+        if (allowDismissToSwitchTabs) {
+            builder.setNeutralButton(android.R.string.cancel, null)
+            builder.setNegativeButton(R.string.doc_tab_close_this) { _, _ ->
+                closeTab(targetTabId)
+            }
+        } else {
+            builder.setNegativeButton(android.R.string.cancel) { _, _ ->
+                closeTab(targetTabId)
+            }
+        }
+        val dialog = builder.create()
         activeDialog = dialog
         dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         dialog.show()
@@ -1341,14 +2713,17 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun showGoToPageDialog() {
-        val eng = engine ?: return
+        val tab = sessionVm.activeTab() ?: return
+        val eng = activeEngine() ?: return
+        val targetTabId = tab.tabId
+        dismissActiveDialog()
         val dlgBinding = PdfTextInputDialogBinding.inflate(layoutInflater)
         dlgBinding.inputLayout.hint = getString(
             R.string.pdf_viewer_go_to_page_hint_format,
             eng.pageCount
         )
         dlgBinding.editText.inputType = InputType.TYPE_CLASS_NUMBER
-        dlgBinding.editText.setText((currentPageIndex + 1).toString())
+        dlgBinding.editText.setText((tab.currentPageIndex + 1).toString())
         dlgBinding.editText.selectAll()
 
         val dialog = MaterialAlertDialogBuilder(this)
@@ -1357,6 +2732,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok, null)
             .create()
+        activeDialog = dialog
         dialog.setOnShowListener {
             dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
                 val input = dlgBinding.editText.text?.toString()?.trim()?.toIntOrNull()
@@ -1367,7 +2743,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                     )
                 } else {
                     dialog.dismiss()
-                    binding.pdfReaderView.jumpToPage(input - 1, notifyUserScroll = true)
+                    if (sessionVm.activeTabId == targetTabId) {
+                        binding.pdfReaderView.jumpToPage(input - 1, notifyUserScroll = true)
+                    }
                 }
             }
         }
@@ -1377,41 +2755,50 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun showDisplayModeDialog() {
+        val tab = sessionVm.activeTab() ?: return
+        val targetTabId = tab.tabId
+        dismissActiveDialog()
         val dlgBinding = PdfDisplayModeDialogBinding.inflate(layoutInflater)
-        when (currentDisplayMode) {
+        when (tab.displayMode) {
             PdfDisplayMode.VERTICAL_CONTINUOUS -> dlgBinding.modeVerticalRadio.isChecked = true
             PdfDisplayMode.HORIZONTAL_PAGER -> dlgBinding.modeHorizontalRadio.isChecked = true
             PdfDisplayMode.DOUBLE_PAGE -> dlgBinding.modeDoubleRadio.isChecked = true
         }
-        dlgBinding.coverPageCheckBox.isChecked = currentCoverPage
-        dlgBinding.coverPageCheckBox.isEnabled = currentDisplayMode == PdfDisplayMode.DOUBLE_PAGE
+        dlgBinding.coverPageCheckBox.isChecked = tab.coverPage
+        dlgBinding.coverPageCheckBox.isEnabled = tab.displayMode == PdfDisplayMode.DOUBLE_PAGE
         dlgBinding.displayModeGroup.setOnCheckedChangeListener { _, checkedId ->
             dlgBinding.coverPageCheckBox.isEnabled = checkedId == R.id.modeDoubleRadio
         }
 
-        MaterialAlertDialogBuilder(this)
+        activeDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pdf_viewer_action_display_mode)
             .setView(dlgBinding.root)
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(android.R.string.ok) { _, _ ->
+                val target = sessionVm.findTab(targetTabId) ?: return@setPositiveButton
                 val newMode = when (dlgBinding.displayModeGroup.checkedRadioButtonId) {
                     R.id.modeHorizontalRadio -> PdfDisplayMode.HORIZONTAL_PAGER
                     R.id.modeDoubleRadio -> PdfDisplayMode.DOUBLE_PAGE
                     else -> PdfDisplayMode.VERTICAL_CONTINUOUS
                 }
                 val newCover = dlgBinding.coverPageCheckBox.isChecked
-                currentDisplayMode = newMode
-                currentCoverPage = newCover
-                binding.pdfReaderView.setDisplayMode(newMode, newCover)
-                persistReadingStateAsync()
+                target.displayMode = newMode
+                target.coverPage = newCover
+                if (sessionVm.activeTabId == targetTabId) {
+                    binding.pdfReaderView.setDisplayMode(newMode, newCover)
+                    captureActiveViewport()
+                }
+                persistReadingStateAsync(target)
             }
             .show()
     }
 
     private fun showPropertiesDialog() {
-        val eng = engine ?: return
-        val src = loadedSource ?: return
-        val pageSize = eng.getPageSizeSnapshot(currentPageIndex)
+        val tab = sessionVm.activeTab() ?: return
+        val eng = activeEngine() ?: return
+        val src = tab.loadedSource ?: return
+        dismissActiveDialog()
+        val pageSize = eng.getPageSizeSnapshot(tab.currentPageIndex)
         val wMm = pageSize.widthPt * 25.4 / 72.0
         val hMm = pageSize.heightPt * 25.4 / 72.0
         val wIn = pageSize.widthPt / 72.0
@@ -1439,7 +2826,7 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         val location = src.displayPath ?: src.originalUri.toString()
         lines += "${getString(R.string.pdf_viewer_prop_location)}: $location"
 
-        MaterialAlertDialogBuilder(this)
+        activeDialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.pdf_viewer_action_properties)
             .setMessage(lines.joinToString("\n\n"))
             .setPositiveButton(android.R.string.ok, null)
@@ -1462,14 +2849,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
     // endregion
 
-    // region External actions (Share, Open with, Save as, Print)
+    // region External actions (Share, Open with, Save as, Print — strictly reading from PdfTabState)
 
-    private fun resolveShareableUri(): Uri? {
-        val raw = sourceUri ?: return null
+    private fun resolveShareableUri(tab: PdfTabState): Uri? {
+        val raw = tab.uri.takeIf { it != Uri.EMPTY } ?: return null
         val authority = "$packageName.file_provider"
-        val intentPath = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
-        val localPath = loadedSource?.displayPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
-            ?: intentPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
+        val localPath = tab.loadedSource?.displayPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
+            ?: tab.displayPath?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
             ?: PdfLauncherLogic.extractLocalFilePath(raw.toString(), authority)
         val shouldWrapForExternalGrant = raw.scheme == "file" ||
             (raw.scheme == "content" && raw.authority == "media")
@@ -1480,12 +2866,13 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun sharePdf() {
-        if (isPermissionError) {
+        val tab = sessionVm.activeTab() ?: return
+        if (tab.isPermissionError) {
             Toast.makeText(this, R.string.pdf_viewer_error_permission_expired, Toast.LENGTH_LONG).show()
             return
         }
-        val uri = resolveShareableUri() ?: return
-        val name = loadedSource?.displayName ?: "document.pdf"
+        val uri = resolveShareableUri(tab) ?: return
+        val name = tab.loadedSource?.displayName ?: tab.displayName
         val sendIntent = Intent(Intent.ACTION_SEND)
             .setType("application/pdf")
             .putExtra(Intent.EXTRA_STREAM, uri)
@@ -1496,11 +2883,12 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun openWithExternalApp() {
-        if (isPermissionError) {
+        val tab = sessionVm.activeTab() ?: return
+        if (tab.isPermissionError) {
             Toast.makeText(this, R.string.pdf_viewer_error_permission_expired, Toast.LENGTH_LONG).show()
             return
         }
-        val uri = resolveShareableUri() ?: return
+        val uri = resolveShareableUri(tab) ?: return
         val canGrantWrite = runCatching {
             checkUriPermission(
                 uri,
@@ -1530,19 +2918,22 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         startActivitySafe(chooser)
     }
 
-    private fun copyPdfToUri(destUri: Uri) {
-        val src = loadedSource ?: return
+    private fun copyPdfToUri(tab: PdfTabState, destUri: Uri) {
+        val src = tab.loadedSource
+        val fallbackCached = src?.cachedFile ?: tab.cachedFilePathHint?.let(::File)
+        val fallbackPath = src?.displayPath ?: tab.displayPath
+        val fallbackUri = src?.originalUri ?: tab.uri.takeIf { it != Uri.EMPTY } ?: return
         lifecycleScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val localFile = src.displayPath
+                    val localFile = fallbackPath
                         ?.takeIf { PdfLauncherLogic.isLocalPosixPath(it) }
                         ?.let(::File)
                         ?.takeIf { it.isFile && it.canRead() }
                     val input = when {
-                        src.cachedFile != null && src.cachedFile.exists() -> FileInputStream(src.cachedFile)
+                        fallbackCached != null && fallbackCached.isFile -> FileInputStream(fallbackCached)
                         localFile != null -> FileInputStream(localFile)
-                        else -> contentResolver.openInputStream(src.originalUri)
+                        else -> contentResolver.openInputStream(fallbackUri)
                     } ?: throw IllegalStateException("Cannot read PDF")
                     input.use { i ->
                         val output = contentResolver.openOutputStream(destUri)
@@ -1568,8 +2959,9 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     }
 
     private fun printPdf() {
-        val src = loadedSource ?: return
-        val eng = engine ?: return
+        val tab = sessionVm.activeTab() ?: return
+        val src = tab.loadedSource ?: return
+        val eng = activeEngine() ?: return
         val printManager = getSystemService(Context.PRINT_SERVICE) as PrintManager
         val adapter = PdfFilePrintDocumentAdapter(
             context = this,
@@ -1587,32 +2979,30 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
     // region Persistence & utilities
 
     private fun scheduleSaveReadingState() {
+        val tab = sessionVm.activeTab() ?: return
         saveStateJob?.cancel()
         saveStateJob = lifecycleScope.launch {
             delay(400L)
-            persistReadingStateAsync()
+            persistReadingStateAsync(tab)
         }
     }
 
-    private fun persistReadingStateAsync() {
-        val key = stateKey ?: return
-        if (engine == null) return
-        val src = loadedSource
+    private fun persistReadingStateAsync(tab: PdfTabState) {
+        val key = tab.stateKey ?: return
+        if (!tab.hasCompletedInitialOpen) return
+        val src = tab.loadedSource
         val appCtx = applicationContext
-        val intentName = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_NAME) } catch (_: Throwable) { null }
-        val intentPath = try { intent?.getStringExtra(PdfViewerContract.EXTRA_DISPLAY_PATH) } catch (_: Throwable) { null }
-        val intentSize = try { intent?.getLongExtra(PdfViewerContract.EXTRA_FILE_SIZE, -1L) ?: -1L } catch (_: Throwable) { -1L }
         val state = PdfReadingState(
-            lastPageIndex = currentPageIndex,
-            displayMode = currentDisplayMode,
-            coverPage = currentCoverPage,
-            displayName = src?.displayName?.takeIf { it.isNotBlank() } ?: intentName,
-            displayPath = src?.displayPath ?: intentPath,
-            uriString = (src?.originalUri ?: sourceUri ?: intent?.data)?.toString(),
-            fileSize = src?.fileSize ?: intentSize
+            lastPageIndex = tab.currentPageIndex,
+            displayMode = tab.displayMode,
+            coverPage = tab.coverPage,
+            displayName = src?.displayName?.takeIf { it.isNotBlank() } ?: tab.displayName,
+            displayPath = src?.displayPath ?: tab.displayPath,
+            uriString = (src?.originalUri ?: tab.uri).toString(),
+            fileSize = src?.fileSize ?: tab.fileSize
         )
-        val toSupersede = supersedeStateKey
-        supersedeStateKey = null
+        val toSupersede = tab.supersedeStateKey
+        tab.supersedeStateKey = null
         PdfReadingStateStore.saveAsync(appCtx, key, state, supersedeKey = toSupersede)
     }
 
@@ -1650,5 +3040,21 @@ class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         }
     }
 
+    private fun safeStringExtra(intent: Intent, key: String): String? =
+        try { intent.getStringExtra(key) } catch (_: Throwable) { null }
+
+    private fun safeLongExtra(intent: Intent, key: String, default: Long): Long =
+        try { intent.getLongExtra(key, default) } catch (_: Throwable) { default }
+
+    private fun safeBoolExtra(intent: Intent, key: String, default: Boolean): Boolean =
+        try { intent.getBooleanExtra(key, default) } catch (_: Throwable) { default }
+
     // endregion
+
+    companion object {
+        private const val STATE_WINDOW_ID = "pdf_state_window_id"
+        private const val STATE_ACTIVE_TAB_ID = "pdf_state_active_tab_id"
+        private const val STATE_PENDING_SAVE_AS_TAB_ID = "pdf_state_pending_save_as_tab_id"
+        private const val STATE_TABS_JSON = "pdf_state_tabs_json"
+    }
 }

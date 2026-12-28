@@ -89,20 +89,36 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
             android:text="@string/pdf_viewer_action_open_with" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/passwordUnlockButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/pdf_viewer_password_unlock_button"
+            android:visibility="gone" />
     </LinearLayout>
 
-    <!-- Floating pill top bar container (exact File Explorer form factor) -->
-    <FrameLayout
+    <!-- Floating pill top bar + pill tab strip container (hides/shows together without page jump) -->
+    <LinearLayout
         android:id="@+id/topBarWrapper"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
         android:clipChildren="false"
         android:clipToPadding="false"
-        android:paddingStart="12dp"
-        android:paddingEnd="12dp"
+        android:orientation="vertical"
         android:paddingTop="8dp"
         android:paddingBottom="4dp">
+
+        <FrameLayout
+            android:id="@+id/topPillSlot"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="12dp"
+            android:clipChildren="false"
+            android:clipToPadding="false">
 
         <!-- Normal floating pill: Back + Title/Subtitle + Share + Overflow (external actions) -->
         <com.google.android.material.card.MaterialCardView
@@ -271,7 +287,19 @@
                     app:tint="?colorOnSurfaceVariant" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-    </FrameLayout>
+        </FrameLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/pdfTabBarRecyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginTop="6dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never"
+            android:paddingStart="12dp"
+            android:paddingEnd="6dp" />
+    </LinearLayout>
 
     <!-- Discreet Google Drive style zoom percentage pill (auto-fades 1s after zoom gesture) -->
     <com.google.android.material.card.MaterialCardView

@@ -154,6 +154,10 @@
         </FrameLayout>
     </LinearLayout>
 
+    <include
+        android:id="@+id/sessionRestorePillInclude"
+        layout="@layout/session_restore_pill_include" />
+
     <com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
         android:id="@+id/openFileFab"
         android:layout_width="wrap_content"

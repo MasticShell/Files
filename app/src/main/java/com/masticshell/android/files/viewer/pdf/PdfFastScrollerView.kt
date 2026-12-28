@@ -196,6 +196,23 @@ class PdfFastScrollerView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun resetAndHide() {
+        removeCallbacks(hideRunnable)
+        animate().cancel()
+        isDragging = false
+        isShowing = false
+        isHiding = false
+        totalPages = 1
+        currentPage = 1
+        fraction = 0f
+        lastHapticPage = -1
+        alpha = 0f
+        translationX = 0f
+        visibility = INVISIBLE
+        updateSystemGestureExclusion()
+        invalidate()
+    }
+
     fun showTemporarily() {
         if (totalPages <= 1) return
         removeCallbacks(hideRunnable)

@@ -38,6 +38,9 @@ import com.masticshell.android.files.databinding.TextEditorLauncherActivityBindi
 import com.masticshell.android.files.databinding.TextEditorLauncherItemBinding
 import com.masticshell.android.files.filelist.FileListActivity
 import com.masticshell.android.files.util.extraPath
+import com.masticshell.android.files.viewer.DocumentTabLogic
+import com.masticshell.android.files.viewer.DocumentTaskRouter
+import com.masticshell.android.files.viewer.DocumentViewerFamily
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +70,8 @@ class TextEditorLauncherActivity : AppActivity() {
     private var searchOpen = false
     private var query = ""
     private var loadJob: Job? = null
+    private var restoreCheckJob: Job? = null
+    private var pendingRestoreCount = 0
 
     private lateinit var searchBackCallback: OnBackPressedCallback
 
@@ -126,6 +131,7 @@ class TextEditorLauncherActivity : AppActivity() {
         binding.openFileFab.setOnClickListener { openBuiltInFilesPicker() }
         binding.newFileButton.setOnClickListener { createNewTextFile() }
         binding.searchButton.setOnClickListener { toggleSearch(!searchOpen) }
+        setupSessionRestorePill()
 
         binding.searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -140,12 +146,86 @@ class TextEditorLauncherActivity : AppActivity() {
     override fun onResume() {
         super.onResume()
         loadTextFileLists()
+        refreshSessionRestorePill()
     }
 
     override fun onDestroy() {
         loadJob?.cancel()
         loadJob = null
+        restoreCheckJob?.cancel()
+        restoreCheckJob = null
         super.onDestroy()
+    }
+
+    private fun setupSessionRestorePill() {
+        val pill = binding.sessionRestorePillInclude
+        pill.sessionRestoreIcon.setImageResource(R.drawable.text_file_icon_white_24dp)
+        pill.sessionRestorePositiveButton.setOnClickListener {
+            hideRestorePillUi(clearPendingCount = true)
+            startActivity(TextEditorContract.createRestoreSessionIntent(this))
+        }
+        pill.sessionRestoreNegativeButton.setOnClickListener {
+            hideRestorePillUi(clearPendingCount = true)
+            TextTabSessionStore.clearSessionAsync(this)
+        }
+    }
+
+    private fun refreshSessionRestorePill() {
+        restoreCheckJob?.cancel()
+        restoreCheckJob = lifecycleScope.launch {
+            val hasAnyLive = DocumentTaskRouter.hasAnyLiveViewerTask(
+                this@TextEditorLauncherActivity,
+                DocumentViewerFamily.TEXT
+            )
+            if (hasAnyLive) {
+                hideRestorePillUi(clearPendingCount = true)
+                return@launch
+            }
+            val session = withContext(Dispatchers.IO) {
+                TextTabSessionStore.loadValidatedSession(this@TextEditorLauncherActivity)
+            }
+            if (isDestroyed || isFinishing) return@launch
+            val plan = DocumentTabLogic.evaluateRestoreSession(
+                hasAnyViewerTaskInRecents = DocumentTaskRouter.hasAnyLiveViewerTask(
+                    this@TextEditorLauncherActivity,
+                    DocumentViewerFamily.TEXT
+                ),
+                validCanonicalKeys = session?.entries?.map { it.canonicalKey }.orEmpty(),
+                savedActiveCanonicalKey = session?.activeCanonicalKey,
+                savedActiveIndex = session?.activeIndex ?: 0
+            )
+            if (plan.shouldShowPill) {
+                pendingRestoreCount = plan.validCount
+                updateRestorePillVisibility()
+            } else {
+                hideRestorePillUi(clearPendingCount = true)
+            }
+        }
+    }
+
+    private fun updateRestorePillVisibility() {
+        val pill = binding.sessionRestorePillInclude.sessionRestorePill
+        val show = pendingRestoreCount >= 2 && !searchOpen
+        if (show) {
+            binding.sessionRestorePillInclude.sessionRestoreMessage.text =
+                getString(R.string.session_restore_pill_message, pendingRestoreCount)
+        }
+        pill.isVisible = show
+        val d = resources.displayMetrics.density
+        val bottomPad = ((if (show) 168f else 96f) * d).toInt()
+        binding.recyclerView.setPadding(
+            binding.recyclerView.paddingLeft,
+            binding.recyclerView.paddingTop,
+            binding.recyclerView.paddingRight,
+            bottomPad
+        )
+    }
+
+    private fun hideRestorePillUi(clearPendingCount: Boolean) {
+        if (clearPendingCount) pendingRestoreCount = 0
+        if (this::binding.isInitialized) {
+            updateRestorePillVisibility()
+        }
     }
 
     private fun openBuiltInFilesPicker() {
@@ -159,9 +239,8 @@ class TextEditorLauncherActivity : AppActivity() {
     }
 
     private fun createNewTextFile() {
-        startActivity(
-            TextEditorContract.createNewDocumentIntent(this, returnToEditorHub = true)
-        )
+        hideRestorePillUi(clearPendingCount = true)
+        TextEditorContract.launchOrCreateDraft(this)
     }
 
     private fun toggleSearch(open: Boolean) {
@@ -185,6 +264,7 @@ class TextEditorLauncherActivity : AppActivity() {
             imm?.hideSoftInputFromWindow(binding.searchInput.windowToken, 0)
             renderFiltered()
         }
+        updateRestorePillVisibility()
     }
 
     private fun loadTextFileLists() {
@@ -404,14 +484,12 @@ class TextEditorLauncherActivity : AppActivity() {
     }
 
     private fun launchEditorForPath(path: Path) {
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setClass(this, TextEditorActivity::class.java)
-            .putExtra(TextEditorContract.EXTRA_RETURN_TO_EDITOR_HUB, true)
-            .apply { extraPath = path }
-        startActivity(intent)
+        hideRestorePillUi(clearPendingCount = true)
+        TextEditorContract.launchOrFocusPath(this, path)
     }
 
     private fun launchEditorForUri(uri: Uri) {
+        hideRestorePillUi(clearPendingCount = true)
         val mime = try {
             contentResolver.getType(uri)
         } catch (_: Exception) {
@@ -433,10 +511,9 @@ class TextEditorLauncherActivity : AppActivity() {
         val intent = Intent(Intent.ACTION_VIEW)
             .setClass(this, TextEditorActivity::class.java)
             .setDataAndType(uri, mime)
-            .putExtra(TextEditorContract.EXTRA_RETURN_TO_EDITOR_HUB, true)
             .addFlags(grantFlags)
         try {
-            startActivity(intent)
+            TextEditorContract.launchOrFocusIntent(this, intent) { startActivity(it) }
         } catch (_: SecurityException) {
             Toast.makeText(
                 this,

@@ -1530,34 +1530,93 @@ class OpenFileJob(
         open(
             file, R.string.file_open_from_background_title_format,
             R.string.file_open_from_background_text
-        ) { file ->
-            if (mimeType == MimeType.PDF && !withChooser &&
-                com.masticshell.android.files.settings.Settings.USE_BUILT_IN_PDF_VIEWER.value
-                    == true
-            ) {
+        ) { targetFile ->
+            val fileName = targetFile.fileName?.toString().orEmpty()
+            val ext = fileName.substringAfterLast('.', "").lowercase()
+            val rule = if (withChooser) {
+                com.masticshell.android.files.settings.DefaultAppRule.AlwaysAsk
+            } else {
+                com.masticshell.android.files.settings.DefaultAppsStore.resolveRule(service, mimeType, ext)
+            }
+            val useBuiltInPdf = mimeType == MimeType.PDF && !withChooser &&
+                (rule == com.masticshell.android.files.settings.DefaultAppRule.BuiltIn ||
+                    (rule == com.masticshell.android.files.settings.DefaultAppRule.Default &&
+                        com.masticshell.android.files.settings.Settings.USE_BUILT_IN_PDF_VIEWER.value == true))
+            if (useBuiltInPdf) {
+                val localFile = if (targetFile.isLinuxPath) targetFile.toFile() else null
                 com.masticshell.android.files.viewer.pdf.PdfViewerContract.createLaunchIntent(
                     context = service,
-                    uri = file.fileProviderUri,
-                    displayName = file.fileName?.toString()
+                    uri = targetFile.fileProviderUri,
+                    displayName = targetFile.fileName?.toString(),
+                    displayPath = localFile?.absolutePath ?: targetFile.toString(),
+                    fileSize = localFile?.takeIf { it.isFile }?.length() ?: -1L
                 )
             } else {
-                file.fileProviderUri.createViewIntent(mimeType)
+                val effectiveChooser = withChooser ||
+                    rule == com.masticshell.android.files.settings.DefaultAppRule.AlwaysAsk
+                val category = com.masticshell.android.files.settings.DefaultAppCategory
+                    .fromMimeAndExt(mimeType, ext)
+                val isTextLike = category == com.masticshell.android.files.settings.DefaultAppCategory.TEXT ||
+                    com.masticshell.android.files.viewer.text.TextFileFormatHelper.isEditableTextFileName(fileName)
+                val rawIntent = targetFile.fileProviderUri.createViewIntent(mimeType)
                     .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                     .apply {
                         if (mimeType != MimeType.PDF) {
-                            extraPath = file
+                            extraPath = targetFile
                         }
                     }
-                    .let {
-                        if (withChooser) {
+                val resolvedToBuiltInText = if (!effectiveChooser && isTextLike) {
+                    when (rule) {
+                        com.masticshell.android.files.settings.DefaultAppRule.BuiltIn -> true
+                        com.masticshell.android.files.settings.DefaultAppRule.Default -> {
+                            val resolved = try {
+                                @Suppress("DEPRECATION")
+                                service.packageManager.resolveActivity(
+                                    rawIntent,
+                                    android.content.pm.PackageManager.MATCH_DEFAULT_ONLY
+                                )?.activityInfo
+                            } catch (_: Exception) {
+                                null
+                            }
+                            resolved?.packageName == service.packageName &&
+                                resolved.name == com.masticshell.android.files.viewer.text.TextEditorActivity::class.java.name
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+                if (resolvedToBuiltInText) {
+                    com.masticshell.android.files.viewer.text.TextEditorContract.createOpenPathIntent(
+                        context = service,
+                        path = targetFile,
+                        mimeType = mimeType.value
+                    )
+                } else {
+                    rawIntent.apply {
+                        if (rule == com.masticshell.android.files.settings.DefaultAppRule.BuiltIn &&
+                            category == com.masticshell.android.files.settings.DefaultAppCategory.IMAGES
+                        ) {
+                            setClass(
+                                service,
+                                com.masticshell.android.files.viewer.image.ImageViewerActivity::class.java
+                            )
+                        } else if (rule is com.masticshell.android.files.settings.DefaultAppRule.ExternalApp &&
+                            com.masticshell.android.files.settings.DefaultAppsStore.isComponentInstalled(service, rule)
+                        ) {
+                            component = android.content.ComponentName(rule.packageName, rule.activityName)
+                        }
+                    }.let {
+                        if (effectiveChooser) {
                             it.withChooser(
                                 OpenFileAsDialogActivity::class.createIntent()
-                                    .putArgs(OpenFileAsDialogFragment.Args(file))
+                                    .putArgs(OpenFileAsDialogFragment.Args(targetFile))
                             )
                         } else {
                             it
                         }
                     }
+                }
             }
         }
     }
@@ -1584,20 +1643,80 @@ private fun FileJob.open(
             R.plurals.file_job_copy_scan_notification_title_format
         }
     )
-    val cacheDirectory = Paths.get(cacheDirectory.path, "open_cache")
+    val sourceHash = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(file.toUri().toString().toByteArray(Charsets.UTF_8))
+        .take(6)
+        .joinToString("") { "%02x".format(it) }
+    val cacheDirectory = Paths.get(cacheDirectory.path, "open_cache", sourceHash)
     cacheDirectory.createDirectories()
     val targetFileName = getTargetFileName(file)
     val targetFile = cacheDirectory.resolveForeign(targetFileName)
-    val transferInfo = TransferInfo(scanInfo, cacheDirectory)
-    val actionAllInfo = ActionAllInfo(replace = true)
-    val copied = copy(file, targetFile, isExtract, transferInfo, actionAllInfo)
-    if (!copied) {
+
+    // Serialize extraction per sourceHash to prevent concurrent double-taps from racing/corrupting
+    // open_cache files, and reuse unchanged cached extractions to keep open PDFium FDs & inodes intact.
+    val lockObj = openCacheLocks.computeIfAbsent(sourceHash) { Any() }
+    val ready = synchronized(lockObj) {
+        val metaSignature = buildOpenCacheSignature(file, scanInfo.size)
+        val metaFile = File(cacheDirectory.toFile(), ".open_cache.meta")
+        val existingTarget = targetFile.toFile()
+        val canReuseCached = metaSignature != null &&
+            existingTarget.isFile &&
+            existingTarget.length() == scanInfo.size &&
+            runCatching {
+                metaFile.isFile &&
+                    metaFile.readText(Charsets.UTF_8) == "$metaSignature|${existingTarget.lastModified()}"
+            }.getOrDefault(false)
+
+        if (!canReuseCached) {
+            runCatching { if (metaFile.exists()) metaFile.delete() }
+            val tmpName = ".tmp_${java.util.UUID.randomUUID()}"
+            val tmpPath = cacheDirectory.resolve(tmpName)
+            val tmpFile = tmpPath.toFile()
+            val transferInfo = TransferInfo(scanInfo, cacheDirectory)
+            val actionAllInfo = ActionAllInfo(replace = true)
+            val copied = try {
+                copy(file, tmpPath, isExtract, transferInfo, actionAllInfo)
+            } catch (t: Throwable) {
+                runCatching { tmpFile.delete() }
+                throw t
+            }
+            if (!copied) {
+                runCatching { tmpFile.delete() }
+                return@synchronized false
+            }
+            if (!tmpFile.renameTo(existingTarget)) {
+                // Fallback if renameTo across/over target fails
+                runCatching { existingTarget.delete() }
+                if (!tmpFile.renameTo(existingTarget)) {
+                    runCatching { tmpFile.delete() }
+                    return@synchronized false
+                }
+            }
+            if (metaSignature != null) {
+                runCatching {
+                    metaFile.writeText("$metaSignature|${existingTarget.lastModified()}", Charsets.UTF_8)
+                }
+            }
+        }
+        true
+    }
+    if (!ready) {
         return
     }
     BackgroundActivityStarter.startActivity(
         intentCreator(targetFile), getString(notificationTitleFormatRes, targetFileName),
         getString(notificationTextRes), service
     )
+}
+
+private val openCacheLocks = java.util.concurrent.ConcurrentHashMap<String, Any>()
+
+private fun buildOpenCacheSignature(source: Path, entrySize: Long): String? = try {
+    val container = if (source.isArchivePath) source.archiveFile else source
+    val attrs = container.readAttributes(BasicFileAttributes::class.java)
+    "${source.toUri()}|${attrs.size()}|${attrs.lastModifiedTime().toMillis()}|$entrySize"
+} catch (_: Exception) {
+    null
 }
 
 class RenameFileJob(private val path: Path, private val newName: String) : FileJob() {

@@ -1157,4 +1157,35 @@
     <string name="about_sub_apps_title">Sub-apps</string>
     <string name="about_sub_app_pdf_title">PDF</string>
     <string name="about_sub_app_editor_title">Editor</string>
+
+    <!-- v1.3.0: Multi-tab PDF Viewer & Text Editor -->
+    <string name="settings_pdf_open_in_new_window_title">Open in new window</string>
+    <string name="settings_pdf_open_in_new_window_summary">Open each PDF in an independent window instead of a new tab</string>
+    <string name="settings_text_editor_open_in_new_window_title">Open in new window</string>
+    <string name="settings_text_editor_open_in_new_window_summary">Open each text file in an independent window instead of a new tab</string>
+    <string name="doc_tab_open_in_new_window">Open in independent window</string>
+    <string name="doc_tab_reintegrate_primary">Merge into main window</string>
+    <string name="doc_tab_close_this">Close this tab</string>
+    <string name="doc_tab_close_others">Close other tabs</string>
+    <string name="doc_tab_promoted_primary">This window is now the main tabbed window</string>
+    <string name="text_editor_new_tab_title">New tab</string>
+    <string name="text_editor_new_blank_file">New blank file</string>
+    <string name="text_editor_open_existing_file">Open existing file</string>
+    <string name="text_editor_modified_badge">Modified</string>
+    <string name="text_editor_unsaved_changes_file_message">“%1$s” has unsaved changes. Save before closing?</string>
+    <string name="text_editor_reload_file_message">Reload “%1$s” and discard unsaved changes?</string>
+    <string name="text_editor_close_others_dirty_title">Unsaved changes</string>
+    <string name="text_editor_close_others_dirty_message">%1$d other tab(s) have unsaved changes.</string>
+    <string name="text_editor_close_others_clean_only">Close saved tabs only</string>
+    <string name="text_editor_close_others_discard_all">Discard changes and close all</string>
+    <string name="text_editor_tab_saving_wait">Saving in progress…</string>
+    <string name="text_editor_save_as_conflict_writing">This file is currently being saved in another tab</string>
+    <string name="text_editor_save_as_conflict_dirty_title">File already open</string>
+    <string name="text_editor_save_as_conflict_dirty_message">“%1$s” is already open with unsaved changes. Overwrite it and close the other tab?</string>
+    <string name="text_editor_save_as_conflict_replace">Overwrite</string>
+    <string name="pdf_viewer_password_locked_hint">This PDF is password-protected</string>
+    <string name="pdf_viewer_password_unlock_button">Unlock</string>
+    <string name="session_restore_pill_message">Restore %1$d previous tabs?</string>
+    <string name="session_restore_action">Restore</string>
+    <string name="session_restore_dismiss">Dismiss</string>
 </resources>
