@@ -50,4 +50,25 @@
 
     <!-- Reduce fast scroll thumb touch target size because we have the popup menu beside it. -->
     <dimen name="afs_min_touch_target_size">24dp</dimen>
+
+    <!-- Responsive chrome metrics (phone defaults match v1.3.0 pixel-for-pixel) -->
+    <dimen name="compact_top_bar_height">56dp</dimen>
+    <dimen name="floating_pill_corner_radius">28dp</dimen>
+    <dimen name="floating_pill_margin_top">8dp</dimen>
+    <dimen name="floating_pill_margin_bottom">4dp</dimen>
+    <dimen name="settings_floating_pill_margin_bottom">6dp</dimen>
+    <dimen name="compact_tab_bar_height">36dp</dimen>
+    <dimen name="compact_tab_new_button_size">34dp</dimen>
+    <dimen name="compact_tab_new_button_radius">17dp</dimen>
+    <dimen name="document_tab_item_height">34dp</dimen>
+    <dimen name="document_tab_item_corner_radius">17dp</dimen>
+    <dimen name="pdf_top_bar_height">56dp</dimen>
+    <dimen name="pdf_top_bar_corner_radius">28dp</dimen>
+    <dimen name="pdf_top_bar_margin_top">8dp</dimen>
+    <dimen name="pdf_top_bar_margin_horizontal">12dp</dimen>
+    <dimen name="pdf_tab_bar_height">36dp</dimen>
+    <dimen name="pdf_tab_bar_margin_top">6dp</dimen>
+    <dimen name="desktop_sidebar_width">252dp</dimen>
+    <dimen name="navigation_item_min_height">48dp</dimen>
+    <dimen name="navigation_item_vertical_padding">0dp</dimen>
 </resources>

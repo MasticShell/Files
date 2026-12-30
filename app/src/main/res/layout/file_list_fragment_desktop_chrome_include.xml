@@ -1,0 +1,601 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Row 2: Smart single-row PC toolbar / inline search / contextual selection bar -->
+    <FrameLayout
+        android:id="@+id/desktopToolbarHost"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@null">
+
+        <!-- Normal Desktop Toolbar (46dp) -->
+        <LinearLayout
+            android:id="@+id/desktopToolbar"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp">
+
+            <ImageButton
+                android:id="@+id/desktopOpenSidebarButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:layout_marginEnd="2dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desktop_toggle_sidebar"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_sidebar_toggle_24dp"
+                android:visibility="gone"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopNavBackButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desktop_nav_back"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_left_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopNavForwardButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desktop_nav_forward"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_right_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <!-- Softened tonal MD3 interactive breadcrumb / editable path pill (zero harsh border) -->
+            <FrameLayout
+                android:id="@+id/desktopPathBarWrapper"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/desktopPathPillCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    app:cardBackgroundColor="?colorSurfaceContainer"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:id="@+id/desktopPathDisplayRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="4dp">
+
+                        <com.masticshell.android.files.filelist.BreadcrumbLayout
+                            android:id="@+id/breadcrumbLayout"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:paddingStart="4dp"
+                            android:paddingEnd="4dp" />
+
+                        <TextView
+                            android:id="@+id/desktopVirtualTitleText"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center_vertical"
+                            android:maxLines="1"
+                            android:paddingStart="8dp"
+                            android:paddingEnd="8dp"
+                            android:textColor="?android:textColorPrimary"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+
+                        <ImageButton
+                            android:id="@+id/desktopEditPathButton"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:alpha="0.55"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/desktop_edit_path"
+                            android:padding="6dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/edit_icon"
+                            app:tint="?colorOnSurfaceVariant" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/desktopPathEditRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="12dp"
+                        android:paddingEnd="4dp"
+                        android:visibility="gone">
+
+                        <EditText
+                            android:id="@+id/desktopPathEditText"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@null"
+                            android:hint="@string/desktop_path_hint"
+                            android:imeOptions="actionGo|flagNoExtractUi"
+                            android:importantForAutofill="no"
+                            android:inputType="textUri|textNoSuggestions"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:textAlignment="viewStart"
+                            android:textColor="?android:textColorPrimary"
+                            android:textDirection="ltr"
+                            android:textSize="13sp" />
+
+                        <ImageButton
+                            android:id="@+id/desktopPathEditCloseButton"
+                            android:layout_width="28dp"
+                            android:layout_height="28dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/close"
+                            android:padding="6dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/close_icon_control_normal_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+            </FrameLayout>
+
+            <!-- Active transfers / compression / extraction pill directly right of path bar -->
+            <FrameLayout
+                android:id="@+id/desktopTransfersContainer"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:visibility="gone" />
+
+            <!-- Smart PC direct action icons (always visible when width allows; disabled/muted when inapplicable) -->
+            <ImageButton
+                android:id="@+id/desktopNewFolderButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desktop_context_new_folder"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_create_new_folder_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopCutButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cut"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/cut_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopCopyButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/copy"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/copy_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopPasteButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/paste"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/paste_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopDeleteButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/delete"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/delete_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <View
+                android:id="@+id/desktopToolbarActionsDivider"
+                android:layout_width="1dp"
+                android:layout_height="16dp"
+                android:layout_marginStart="3dp"
+                android:layout_marginEnd="3dp"
+                android:alpha="0.45"
+                android:background="?colorOutlineVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopSearchButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/search"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/search_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopViewToggleButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/desktop_toggle_view_grid"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_pdf_grid_view_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopSortButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/file_list_action_view_sort"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/sort_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
+                android:id="@+id/desktopMoreButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/menu_more_options"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/more_vertical_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <!-- Inline Search Bar Overlay -->
+        <LinearLayout
+            android:id="@+id/desktopSearchBar"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:background="?colorSurfaceContainerLow"
+            android:clickable="true"
+            android:focusable="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:soundEffectsEnabled="false"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/desktopSearchCloseButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/close"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/close_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <EditText
+                android:id="@+id/desktopSearchEditText"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="@string/search"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:maxLines="1"
+                android:singleLine="true"
+                android:textColor="?android:textColorPrimary"
+                android:textSize="14sp" />
+
+            <ImageButton
+                android:id="@+id/desktopSearchClearButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/close"
+                android:padding="6dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/close_icon_control_normal_24dp"
+                android:visibility="gone"
+                app:tint="?colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <!-- Contextual Multi-Select Bar Overlay (shown in Pick Mode OR when selecting search results) -->
+        <LinearLayout
+            android:id="@+id/desktopSelectionBar"
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:background="?colorSecondaryContainer"
+            android:clickable="true"
+            android:focusable="false"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:soundEffectsEnabled="false"
+            android:visibility="gone">
+
+            <ImageButton
+                android:id="@+id/desktopSelectionCloseButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/close"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/close_icon_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <TextView
+                android:id="@+id/desktopSelectionCountText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:textColor="?colorOnSecondaryContainer"
+                android:textSize="14sp" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/desktopSelectionPickConfirmButton"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:visibility="gone"
+                app:cardBackgroundColor="?colorPrimary"
+                app:cardCornerRadius="15dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <TextView
+                    android:id="@+id/desktopSelectionPickConfirmText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:fontFamily="sans-serif-medium"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="@string/select"
+                    android:textColor="?colorOnPrimary"
+                    android:textSize="12.5sp" />
+            </com.google.android.material.card.MaterialCardView>
+
+            <ImageButton
+                android:id="@+id/desktopSelectionFavoriteButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_add_favorite"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_star_outline_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionCutButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cut"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/cut_icon_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionCopyButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/copy"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/copy_icon_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionRenameButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/rename"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/edit_icon"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionDeleteButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/delete"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/delete_icon_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionSelectAllButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/select_all"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_pdf_select_all_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+
+            <ImageButton
+                android:id="@+id/desktopSelectionMoreButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/menu_more_options"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/more_vertical_icon_control_normal_24dp"
+                app:tint="?colorOnSecondaryContainer" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:alpha="0.45"
+        android:background="?colorOutlineVariant" />
+
+    <!-- Optional Pick Mode prompt banner -->
+    <LinearLayout
+        android:id="@+id/desktopPickBanner"
+        android:layout_width="match_parent"
+        android:layout_height="30dp"
+        android:background="?colorSecondaryContainer"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/desktopPickBannerText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="?colorOnSecondaryContainer"
+            android:textSize="12.5sp" />
+    </LinearLayout>
+
+    <!-- Row 3: Sortable desktop list column headers (pixel-aligned 1:1 with file_item_list_desktop) -->
+    <LinearLayout
+        android:id="@+id/desktopColumnHeaderContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?colorSurfaceContainerLow"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/desktopColumnHeaderBar"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="20dp">
+
+            <TextView
+                android:id="@+id/colNameHeader"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?selectableItemBackground"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="start|center_vertical"
+                android:maxLines="1"
+                android:paddingStart="44dp"
+                android:paddingEnd="4dp"
+                android:text="@string/desktop_col_name"
+                android:textColor="?colorOnSurfaceVariant"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/colSizeHeader"
+                android:layout_width="84dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:background="?selectableItemBackground"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="end|center_vertical"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="0dp"
+                android:text="@string/desktop_col_size"
+                android:textColor="?colorOnSurfaceVariant"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/colModifiedHeader"
+                android:layout_width="116dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:background="?selectableItemBackground"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="end|center_vertical"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="0dp"
+                android:text="@string/desktop_col_modified"
+                android:textColor="?colorOnSurfaceVariant"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/colTypeHeader"
+                android:layout_width="92dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:background="?selectableItemBackground"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:gravity="end|center_vertical"
+                android:maxLines="1"
+                android:paddingStart="4dp"
+                android:paddingEnd="0dp"
+                android:text="@string/desktop_col_type"
+                android:textColor="?colorOnSurfaceVariant"
+                android:textSize="11.5sp" />
+
+            <View
+                android:layout_width="36dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="4dp" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:alpha="0.45"
+            android:background="?colorOutlineVariant" />
+    </LinearLayout>
+</merge>

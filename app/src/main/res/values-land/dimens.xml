@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Preserve Android landscape 48dp actionBarSize on <600dp phones while w600dp (46dp) still outranks land -->
+    <dimen name="compact_top_bar_height">48dp</dimen>
+    <dimen name="pdf_top_bar_height">48dp</dimen>
+</resources>

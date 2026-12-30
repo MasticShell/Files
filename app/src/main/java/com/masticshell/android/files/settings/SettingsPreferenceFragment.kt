@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.text.InputType
+import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.Toast
@@ -20,7 +21,9 @@ import androidx.preference.Preference
 import androidx.preference.SwitchPreferenceCompat
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.masticshell.android.files.BuildConfig
 import com.masticshell.android.files.R
+import com.masticshell.android.files.about.AboutActivity
 import com.masticshell.android.files.analyzer.StorageAnalyzerActivity
 import com.masticshell.android.files.file.JavaFile
 import com.masticshell.android.files.file.asFileSize
@@ -146,6 +149,34 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         }
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        val rv = listView ?: return
+        val baseStart = rv.paddingStart
+        val baseEnd = rv.paddingEnd
+        rv.clipToPadding = false
+        rv.scrollBarStyle = View.SCROLLBARS_OUTSIDE_OVERLAY
+        val maxColWidthPx = (720f * resources.displayMetrics.density).toInt()
+        val applyCenteredPadding = { widthPx: Int ->
+            val extraSide = if (resources.configuration.screenWidthDp >= 720 && widthPx > maxColWidthPx) {
+                (widthPx - maxColWidthPx) / 2
+            } else {
+                0
+            }
+            if (rv.paddingStart != baseStart + extraSide || rv.paddingEnd != baseEnd + extraSide) {
+                rv.setPaddingRelative(baseStart + extraSide, rv.paddingTop, baseEnd + extraSide, rv.paddingBottom)
+            }
+        }
+        rv.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            v.post {
+                if (isAdded) applyCenteredPadding(v.width)
+            }
+        }
+        if (rv.width > 0) {
+            applyCenteredPadding(rv.width)
+        }
+    }
+
     override fun onCreatePreferencesFix(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.settings)
 
@@ -223,6 +254,16 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         )?.setOnPreferenceClickListener {
             launchImportPicker()
             true
+        }
+
+        preferenceScreen.findPreference<Preference>(
+            getString(R.string.pref_key_about)
+        )?.apply {
+            summary = "v${BuildConfig.VERSION_NAME}"
+            setOnPreferenceClickListener {
+                startActivitySafe(AboutActivity::class.createIntent())
+                true
+            }
         }
     }
 

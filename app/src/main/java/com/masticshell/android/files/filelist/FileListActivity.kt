@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.fragment.app.commit
@@ -45,17 +46,38 @@ class FileListActivity : AppActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (this::fragment.isInitialized && fragment.handleDesktopKeyEvent(event)) {
+            return true
+        }
         if (this::fragment.isInitialized && fragment.handleTvKeyEvent(event)) {
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
-    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
-        if (fragment.onKeyShortcut(keyCode, event)) {
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        if (this::fragment.isInitialized && fragment.handleDesktopGenericMotionEvent(event)) {
             return true
         }
-        return super.onKeyUp(keyCode, event)
+        if (super.dispatchGenericMotionEvent(event)) {
+            return true
+        }
+        // Suppress Android's synthesized KEYCODE_BACK on unconsumed right-click (secondary button)
+        // anywhere in the explorer chrome/empty areas without blocking child listeners.
+        val action = event.actionMasked
+        if ((action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) &&
+            event.actionButton == MotionEvent.BUTTON_SECONDARY
+        ) {
+            return true
+        }
+        return false
+    }
+
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (this::fragment.isInitialized && fragment.onKeyShortcut(keyCode, event)) {
+            return true
+        }
+        return super.onKeyShortcut(keyCode, event)
     }
 
     companion object {
@@ -102,11 +124,6 @@ class FileListActivity : AppActivity() {
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
                 .putExtra(EXTRA_PICK_START_ON_HOME, true)
-
-        fun createDestinationIntent(destination: ExplorerDestination): Intent =
-            FileListActivity::class.createIntent()
-                .putExtra(EXTRA_DESTINATION, destination.name)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         fun createOpenTransfersIntent(): Intent =
             FileListActivity::class.createIntent()

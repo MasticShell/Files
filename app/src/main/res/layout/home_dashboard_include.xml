@@ -95,6 +95,12 @@
                 android:visibility="gone" />
 
             <!-- Collections section (Favorites + Trash) -->
+            <LinearLayout
+                android:id="@+id/homeCollectionsSection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -253,6 +259,7 @@
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
             </LinearLayout>
 
             <!-- Folders & Bookmarks section -->

@@ -8,7 +8,10 @@ package com.masticshell.android.files.filelist
 import android.content.Context
 import android.content.res.ColorStateList
 import android.util.AttributeSet
+import android.view.DragEvent
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import androidx.annotation.AttrRes
@@ -17,12 +20,15 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.isVisible
 import java8.nio.file.Path
 import com.masticshell.android.files.R
+import com.masticshell.android.files.compat.getDrawableCompat
 import com.masticshell.android.files.databinding.BreadcrumbItemBinding
+import com.masticshell.android.files.file.FileItem
 import com.masticshell.android.files.util.getColorByAttr
 import com.masticshell.android.files.util.getDimensionPixelSize
 import com.masticshell.android.files.util.getResourceIdByAttr
 import com.masticshell.android.files.util.layoutInflater
 import com.masticshell.android.files.util.withTheme
+import kotlin.math.hypot
 
 class BreadcrumbLayout : HorizontalScrollView {
     private val tabLayoutHeight = context.getDimensionPixelSize(R.dimen.tab_layout_height)
@@ -48,6 +54,14 @@ class BreadcrumbLayout : HorizontalScrollView {
     private var isLayoutDirty = true
     private var isScrollToSelectedItemPending = false
     private var isFirstScroll = true
+    private var emptyDownX = 0f
+    private var emptyDownY = 0f
+    private var trackingEmptyTap = false
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+    var onEmptyAreaClick: (() -> Unit)? = null
+    var canAcceptDropOnBreadcrumb: ((List<FileItem>, Path) -> Boolean)? = null
+    var onDropFilesOnBreadcrumb: ((List<FileItem>, Path) -> Unit)? = null
 
     constructor(context: Context) : super(context)
 
@@ -106,6 +120,38 @@ class BreadcrumbLayout : HorizontalScrollView {
         isLayoutDirty = true
 
         super.requestLayout()
+    }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        val handled = super.onTouchEvent(ev)
+        if (onEmptyAreaClick != null) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (ev.buttonState == 0 || (ev.buttonState and MotionEvent.BUTTON_PRIMARY) != 0) {
+                        emptyDownX = ev.x
+                        emptyDownY = ev.y
+                        trackingEmptyTap = true
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (trackingEmptyTap &&
+                        hypot((ev.x - emptyDownX).toDouble(), (ev.y - emptyDownY).toDouble()) > touchSlop
+                    ) {
+                        trackingEmptyTap = false
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (trackingEmptyTap) {
+                        trackingEmptyTap = false
+                        onEmptyAreaClick?.invoke()
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_CANCEL -> trackingEmptyTap = false
+            }
+        }
+        return handled
     }
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -167,16 +213,18 @@ class BreadcrumbLayout : HorizontalScrollView {
             }
             binding.text.setTextColor(itemColor)
             binding.arrowImage.imageTintList = itemColor
-            binding.root.tag = binding to menu
+            binding.root.tag = ItemTag(binding, menu, binding.root.background)
             itemsLayout.addView(binding.root, 0)
         }
     }
 
     private fun bindItemViews() {
         for (index in data.paths.indices) {
-            @Suppress("UNCHECKED_CAST")
-            val tag = itemsLayout.getChildAt(index).tag as Pair<BreadcrumbItemBinding, PopupMenu>
-            val (binding, menu) = tag
+            val tag = itemsLayout.getChildAt(index).tag as ItemTag
+            val binding = tag.binding
+            val menu = tag.menu
+            val defaultBg = tag.defaultBackground
+            binding.root.background = defaultBg
             binding.text.text = data.nameProducers[index](binding.text.context)
             binding.arrowImage.isVisible = index != data.paths.size - 1
             binding.root.isActivated = index == data.selectedIndex
@@ -186,6 +234,28 @@ class BreadcrumbLayout : HorizontalScrollView {
                     scrollToSelectedItem()
                 } else {
                     listener.navigateTo(path)
+                }
+            }
+            binding.root.setOnDragListener { v, event ->
+                val payload = event.localState as? DesktopDragPayload ?: return@setOnDragListener false
+                when (event.action) {
+                    DragEvent.ACTION_DRAG_STARTED -> true
+                    DragEvent.ACTION_DRAG_ENTERED -> {
+                        if (canAcceptDropOnBreadcrumb?.invoke(payload.files, path) == true) {
+                            v.background = v.context.getDrawableCompat(R.drawable.desktop_drop_target_bg)
+                        }
+                        true
+                    }
+                    DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                        v.background = defaultBg
+                        true
+                    }
+                    DragEvent.ACTION_DROP -> {
+                        v.background = defaultBg
+                        onDropFilesOnBreadcrumb?.invoke(payload.files, path)
+                        true
+                    }
+                    else -> true
                 }
             }
             menu.setOnMenuItemClickListener {
@@ -203,6 +273,12 @@ class BreadcrumbLayout : HorizontalScrollView {
             }
         }
     }
+
+    private class ItemTag(
+        val binding: BreadcrumbItemBinding,
+        val menu: PopupMenu,
+        val defaultBackground: android.graphics.drawable.Drawable?
+    )
 
     interface Listener {
         fun navigateTo(path: Path)

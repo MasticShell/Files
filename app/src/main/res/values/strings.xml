@@ -1188,4 +1188,57 @@
     <string name="session_restore_pill_message">Restore %1$d previous tabs?</string>
     <string name="session_restore_action">Restore</string>
     <string name="session_restore_dismiss">Dismiss</string>
+
+    <!-- v2.0.0: Tablet / Chromebook / Desktop Nautilus MD3 UI -->
+    <string name="desktop_toggle_sidebar">Toggle sidebar</string>
+    <string name="desktop_nav_back">Back</string>
+    <string name="desktop_nav_forward">Forward</string>
+    <string name="desktop_edit_path">Edit location</string>
+    <string name="desktop_path_hint">Enter path…</string>
+    <string name="desktop_path_not_found">Path not found</string>
+    <string name="desktop_toggle_view_grid">Switch to grid view</string>
+    <string name="desktop_toggle_view_list">Switch to list view</string>
+    <string name="desktop_col_name">Name</string>
+    <string name="desktop_col_size">Size</string>
+    <string name="desktop_col_modified">Modified</string>
+    <string name="desktop_col_type">Type</string>
+    <string name="desktop_tab_duplicate">Duplicate tab</string>
+    <string name="desktop_tab_close">Close tab</string>
+    <string name="desktop_tab_close_others">Close other tabs</string>
+    <plurals name="desktop_status_items_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <string name="desktop_status_selected_only">%1$d selected</string>
+    <string name="desktop_status_archive_readonly">Archive (read-only)</string>
+    <plurals name="desktop_status_search_results">
+        <item quantity="one">%1$d result</item>
+        <item quantity="other">%1$d results</item>
+    </plurals>
+    <string name="desktop_history_target_unavailable">This location is no longer available</string>
+    <string name="desktop_drop_trash_local_only">Trash is only available for local storage</string>
+    <string name="desktop_drop_readonly">Cannot drop into a read-only folder</string>
+    <string name="desktop_drop_invalid">Cannot move a folder into itself</string>
+    <string name="desktop_drag_items_count">%1$d items</string>
+    <string name="desktop_type_folder">Folder</string>
+    <string name="desktop_type_pdf">PDF</string>
+    <string name="desktop_type_image">Image</string>
+    <string name="desktop_type_video">Video</string>
+    <string name="desktop_type_audio">Audio</string>
+    <string name="desktop_type_archive">Archive</string>
+    <string name="desktop_type_text">Text</string>
+    <string name="desktop_type_apk">APK</string>
+    <string name="desktop_type_file">File</string>
+    <string name="desktop_context_open">Open</string>
+    <string name="desktop_context_new_folder">New folder</string>
+    <string name="desktop_context_new_file">New file</string>
+    <string name="desktop_context_paste">Paste</string>
+    <string name="desktop_context_refresh">Refresh</string>
+    <string name="desktop_context_select_all">Select all</string>
+    <string name="desktop_sidebar_section_folders">Folders</string>
+    <string name="desktop_sidebar_section_storages">Storage</string>
+    <string name="desktop_sidebar_section_network">Network</string>
+    <string name="desktop_clear_clipboard">Clear clipboard</string>
+    <string name="desktop_clear_selection">Clear selection</string>
+    <string name="desktop_status_free_compact">%1$s free</string>
 </resources>

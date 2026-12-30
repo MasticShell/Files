@@ -28,8 +28,8 @@
             android:layout_height="wrap_content"
             android:layout_marginStart="12dp"
             android:layout_marginEnd="12dp"
-            android:layout_marginTop="8dp"
-            android:layout_marginBottom="4dp"
+            android:layout_marginTop="@dimen/floating_pill_margin_top"
+            android:layout_marginBottom="@dimen/floating_pill_margin_bottom"
             app:layout_scrollFlags="scroll|enterAlways|snap">
 
             <FrameLayout
@@ -39,7 +39,7 @@
                 <com.masticshell.android.files.ui.CrossfadeSubtitleToolbar
                     android:id="@+id/toolbar"
                     android:layout_width="match_parent"
-                    android:layout_height="?actionBarSize"
+                    android:layout_height="@dimen/compact_top_bar_height"
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     app:navigationIcon="@drawable/menu_icon_control_normal_24dp"
@@ -50,7 +50,7 @@
                 <com.masticshell.android.files.ui.OverlayToolbar
                     android:id="@+id/overlayToolbar"
                     android:layout_width="match_parent"
-                    android:layout_height="?actionBarSize"
+                    android:layout_height="@dimen/compact_top_bar_height"
                     android:paddingStart="4dp"
                     android:paddingEnd="4dp"
                     android:background="?colorSurfaceContainerHighest"
@@ -75,21 +75,21 @@
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/tabBarRecyclerView"
                 android:layout_width="0dp"
-                android:layout_height="36dp"
+                android:layout_height="@dimen/compact_tab_bar_height"
                 android:layout_weight="1"
                 android:clipToPadding="false"
                 android:overScrollMode="never" />
 
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/newTabButton"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="@dimen/compact_tab_new_button_size"
+                android:layout_height="@dimen/compact_tab_new_button_size"
                 android:layout_marginStart="4dp"
                 android:clickable="true"
                 android:contentDescription="@string/tab_new"
                 android:focusable="true"
                 app:cardBackgroundColor="?colorSurfaceContainerHigh"
-                app:cardCornerRadius="17dp"
+                app:cardCornerRadius="@dimen/compact_tab_new_button_radius"
                 app:cardElevation="0dp"
                 app:strokeWidth="0dp">
 

@@ -41,7 +41,7 @@ class PersistentBarLayout @JvmOverloads constructor(
 
     override fun dispatchApplyWindowInsets(insets: WindowInsets): WindowInsets {
         if (!fitsSystemWindows) {
-            return insets
+            return super.dispatchApplyWindowInsets(insets)
         }
         for (child in children) {
             if (isBarView(child)) {
@@ -189,11 +189,13 @@ class PersistentBarLayout @JvmOverloads constructor(
             if (isContentView(child)) {
                 val childLayoutParams = child.layoutParams as LayoutParams
                 val childWidthSpec = MeasureSpec.makeMeasureSpec(
-                    contentWidth - childLayoutParams.leftMargin - childLayoutParams.rightMargin,
+                    (contentWidth - childLayoutParams.leftMargin - childLayoutParams.rightMargin)
+                        .coerceAtLeast(0),
                     MeasureSpec.EXACTLY
                 )
                 val contentHeightSpec = MeasureSpec.makeMeasureSpec(
-                    contentHeight - childLayoutParams.topMargin - childLayoutParams.bottomMargin,
+                    (contentHeight - childLayoutParams.topMargin - childLayoutParams.bottomMargin)
+                        .coerceAtLeast(0),
                     MeasureSpec.EXACTLY
                 )
                 child.measure(childWidthSpec, contentHeightSpec)

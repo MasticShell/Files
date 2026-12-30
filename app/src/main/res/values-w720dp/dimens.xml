@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="desktop_sidebar_width">252dp</dimen>
+    <dimen name="navigation_item_min_height">38dp</dimen>
+    <dimen name="navigation_item_vertical_padding">4dp</dimen>
+    <dimen name="navigation_item_horizontal_padding">14dp</dimen>
+    <dimen name="navigation_item_icon_padding">12dp</dimen>
+    <dimen name="tab_layout_height">32dp</dimen>
+</resources>

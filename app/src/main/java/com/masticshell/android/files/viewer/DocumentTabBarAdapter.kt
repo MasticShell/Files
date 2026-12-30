@@ -16,6 +16,7 @@ import androidx.annotation.DrawableRes
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.DocumentTabItemBinding
 
 data class DocumentTabUiItem(
@@ -52,6 +53,17 @@ class DocumentTabBarAdapter(
         val b = holder.binding
         val context = b.root.context
         val density = context.resources.displayMetrics.density
+
+        val targetHeight = context.resources.getDimensionPixelSize(R.dimen.document_tab_item_height)
+        val targetRadius = context.resources.getDimension(R.dimen.document_tab_item_corner_radius)
+        val lp = b.tabCard.layoutParams
+        if (lp != null && lp.height != targetHeight) {
+            lp.height = targetHeight
+            b.tabCard.layoutParams = lp
+        }
+        if (b.tabCard.radius != targetRadius) {
+            b.tabCard.radius = targetRadius
+        }
 
         b.tabTitle.text = if (item.isModified) "*${item.title}" else item.title
         b.tabIcon.setImageResource(item.iconRes)

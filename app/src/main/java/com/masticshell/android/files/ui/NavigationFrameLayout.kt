@@ -13,6 +13,7 @@ import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import androidx.annotation.AttrRes
+import androidx.annotation.ColorInt
 import androidx.annotation.StyleRes
 import androidx.drawerlayout.widget.DrawerLayout
 import com.google.android.material.shape.CornerFamily
@@ -58,6 +59,15 @@ class NavigationFrameLayout : FrameLayout {
             }
             shapeDrawable = drawable
             this.background = drawable
+        }
+    }
+
+    fun setSurfaceColor(@ColorInt color: Int) {
+        val drawable = shapeDrawable
+        if (drawable != null) {
+            drawable.fillColor = ColorStateList.valueOf(color)
+        } else {
+            setBackgroundColor(color)
         }
     }
 

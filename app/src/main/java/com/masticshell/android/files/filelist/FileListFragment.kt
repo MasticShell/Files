@@ -11,12 +11,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.os.storage.StorageVolume
 import android.text.TextUtils
 import android.view.KeyCharacterMap
@@ -25,9 +27,13 @@ import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -57,24 +63,29 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.leinardi.android.speeddial.SpeedDialView
 import java8.nio.file.Path
 import java8.nio.file.Paths
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.parcelize.Parcelize
 import com.masticshell.android.files.R
 import com.masticshell.android.files.analyzer.StorageAnalyzerActivity
 import com.masticshell.android.files.app.application
 import com.masticshell.android.files.app.clipboardManager
 import com.masticshell.android.files.compat.checkSelfPermissionCompat
-import com.masticshell.android.files.compat.setGroupDividerEnabledCompat
 import com.masticshell.android.files.databinding.FileListFragmentAppBarIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentBinding
 import com.masticshell.android.files.databinding.FileListFragmentBottomBarIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentContentIncludeBinding
+import com.masticshell.android.files.databinding.FileListFragmentDesktopChromeIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentSpeedDialIncludeBinding
 import com.masticshell.android.files.databinding.HomeDashboardIncludeBinding
@@ -88,6 +99,10 @@ import com.masticshell.android.files.file.asMimeTypeOrNull
 import com.masticshell.android.files.file.extension
 import com.masticshell.android.files.file.fileProviderUri
 import com.masticshell.android.files.file.isApk
+import com.masticshell.android.files.provider.document.isDocumentPath
+import com.masticshell.android.files.provider.document.resolver.DocumentResolver
+import com.masticshell.android.files.provider.linux.isLinuxPath
+import com.masticshell.android.files.provider.smb.SmbPath
 import com.masticshell.android.files.file.isImage
 import com.masticshell.android.files.filejob.FileJobService
 import com.masticshell.android.files.filejob.FileJobSnapshot
@@ -107,7 +122,6 @@ import com.masticshell.android.files.navigation.NavigationRootMapLiveData
 import com.masticshell.android.files.navigation.StandardDirectoriesLiveData
 import com.masticshell.android.files.provider.archive.createArchiveRootPath
 import com.masticshell.android.files.provider.archive.isArchivePath
-import com.masticshell.android.files.provider.linux.isLinuxPath
 import com.masticshell.android.files.settings.DefaultAppCategory
 import com.masticshell.android.files.settings.DefaultAppRule
 import com.masticshell.android.files.settings.DefaultAppsStore
@@ -122,10 +136,15 @@ import com.masticshell.android.files.trash.TrashEntry
 import com.masticshell.android.files.trash.TrashListAdapter
 import com.masticshell.android.files.trash.TrashManager
 import com.masticshell.android.files.trash.TrashUndoPillController
+import com.masticshell.android.files.ui.AdaptiveTabLayoutManager
 import com.masticshell.android.files.ui.AppBarLayoutExpandHackListener
+import com.masticshell.android.files.ui.ChromeTabStripDecoration
 import com.masticshell.android.files.ui.CoordinatorAppBarLayout
+import com.masticshell.android.files.ui.DesktopContentCardLayout
+import com.masticshell.android.files.ui.DesktopRightPaneLayout
 import com.masticshell.android.files.ui.DrawerLayoutOnBackPressedCallback
 import com.masticshell.android.files.ui.FixQueryChangeSearchView
+import com.masticshell.android.files.ui.NavigationFrameLayout
 import com.masticshell.android.files.ui.OverlayToolbarActionMode
 import com.masticshell.android.files.ui.PersistentBarLayout
 import com.masticshell.android.files.ui.PersistentBarLayoutToolbarActionMode
@@ -157,8 +176,6 @@ import com.masticshell.android.files.util.extraPathList
 import com.masticshell.android.files.util.fadeToVisibilityUnsafe
 import com.masticshell.android.files.util.getDimensionDp
 import com.masticshell.android.files.util.getQuantityString
-import com.masticshell.android.files.util.hasSw600Dp
-import com.masticshell.android.files.util.isOrientationLandscape
 import com.masticshell.android.files.util.putArgs
 import com.masticshell.android.files.util.setOnEditorConfirmActionListener
 import com.masticshell.android.files.util.showToast
@@ -213,9 +230,61 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var navigationFragment: NavigationFragment
 
-    private lateinit var menuBinding: MenuBinding
+    private var menuBinding: MenuBinding? = null
 
-    private lateinit var overlayActionMode: ToolbarActionMode
+    private var overlayActionMode: ToolbarActionMode? = null
+
+    private var desktopChrome: DesktopChromeController? = null
+
+    private var desktopChromeColors: DesktopChromeColors? = null
+
+    private var chromeTabStripDecoration: ChromeTabStripDecoration? = null
+
+    private var isDesktopSplitLayout: Boolean = false
+
+    private var desktopSelectionBackCallback: OnBackPressedCallback? = null
+
+    private var desktopPathEditBackCallback: OnBackPressedCallback? = null
+
+    private var hasSyncedInitialSidebarState: Boolean = false
+
+    private var lastMeasuredDesktopPaneWidthDp: Int = 0
+
+    private var lastMeasuredSidebarOpen: Boolean? = null
+
+    private var isChromeCompactForIme: Boolean = false
+
+    private var pendingDesktopMetricsRunnable: Runnable? = null
+
+    private var pendingDesktopMetricsAfterSettle: Boolean = false
+
+    private var desktopLeadingBarPx: Int = 0
+
+    private var desktopTrailingBarPx: Int = 0
+
+    private var desktopTopBarPx: Int = 0
+
+    private var desktopBottomInsetPx: Int = 0
+
+    private var lastDesktopVolumeSpaceText: String = ""
+
+    private var lastDesktopVisibleFileCount: Int = 0
+
+    private var isDesktopListLoadingEmpty: Boolean = false
+
+    private var isDesktopListFailedEmpty: Boolean = false
+
+    private var volumeSpaceJob: Job? = null
+
+    private var pathResolveJob: Job? = null
+
+    private val volumeSpaceCache = HashMap<String, Pair<Long, String>>()
+
+    private var lastSubtitleText: CharSequence? = null
+
+    private var lastTitleText: CharSequence? = null
+
+    private var pendingHistoryFailureToast: Boolean = false
 
     private lateinit var bottomActionMode: ToolbarActionMode
 
@@ -233,14 +302,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private var favoritesJob: Job? = null
     private var trashRefreshJob: Job? = null
     private var pendingHighlightPath: Path? = null
-    private var allowPickOnHome: Boolean = false
+    override val allowPickOnHome: Boolean
+        get() = args.intent.getBooleanExtra(FileListActivity.EXTRA_PICK_START_ON_HOME, false)
     private val optimisticallyHiddenPaths = mutableSetOf<Path>()
     private val optimisticallyRestoredItems = LinkedHashMap<Path, FileItem>()
     private val optimisticallyHiddenTrashIds = mutableSetOf<String>()
 
     private val isTabBarVisible: Boolean
         get() = viewModel.pickOptions == null &&
-            (resources.configuration.smallestScreenWidthDp >= 600 ||
+            (resources.getBoolean(R.bool.is_tablet_or_desktop_width) ||
                 Settings.SHOW_TABS_ON_PHONE.valueCompat)
 
     private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 280) {
@@ -293,7 +363,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        setHasOptionsMenu(true)
+        isDesktopSplitLayout = resources.getBoolean(R.bool.is_desktop_split_layout)
+        setHasOptionsMenu(!isDesktopSplitLayout)
     }
 
     override fun onCreateView(
@@ -308,6 +379,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onActivityCreated(savedInstanceState: Bundle?) {
         super.onActivityCreated(savedInstanceState)
 
+        isDesktopSplitLayout = resources.getBoolean(R.bool.is_desktop_split_layout)
+        hasSyncedInitialSidebarState = false
+
         if (savedInstanceState == null) {
             navigationFragment = NavigationFragment()
             childFragmentManager.commit { add(R.id.navigationFragment, navigationFragment) }
@@ -318,22 +392,61 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         navigationFragment.listener = this
         val activity = requireActivity() as AppCompatActivity
         activity.setTitle(R.string.file_list_title)
-        activity.setSupportActionBar(binding.toolbar)
-        binding.toolbar.isBackInvokedCallbackEnabled = false
-        overlayActionMode = OverlayToolbarActionMode(binding.overlayToolbar, binding.toolbar)
+
+        if (!isDesktopSplitLayout) {
+            val mobileToolbar = binding.toolbar!!
+            val mobileOverlayToolbar = binding.overlayToolbar!!
+            val mobileAppBar = binding.appBarLayout!!
+            activity.setSupportActionBar(mobileToolbar)
+            mobileToolbar.isBackInvokedCallbackEnabled = false
+            overlayActionMode = OverlayToolbarActionMode(mobileOverlayToolbar, mobileToolbar)
+            val contentLayoutInitialPaddingBottom = binding.contentLayout.paddingBottom
+            mobileAppBar.addOnOffsetChangedListener { _, verticalOffset ->
+                binding.contentLayout.updatePaddingRelative(
+                    bottom = contentLayoutInitialPaddingBottom +
+                        mobileAppBar.totalScrollRange + verticalOffset
+                )
+            }
+            mobileAppBar.syncBackgroundColorTo(mobileOverlayToolbar)
+        } else {
+            overlayActionMode = null
+            binding.bottomBarLayout.fitsSystemWindows = false
+            val colors = DesktopChromeColors.resolve(requireContext()).also {
+                desktopChromeColors = it
+            }
+            binding.desktopRootOverlayHost?.setBackgroundColor(colors.windowBackdrop)
+            binding.persistentDrawerLayout?.setBackgroundColor(colors.windowBackdrop)
+            (binding.navigationFragment as? NavigationFrameLayout)
+                ?.setSurfaceColor(colors.windowBackdrop)
+            binding.desktopContentCardLayout?.setCardColors(colors.cardSurface, colors.cardBorder)
+            (binding.newTabButton as? MaterialCardView)
+                ?.setCardBackgroundColor(colors.inactiveTabHoverSurface)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                binding.newTabButton.defaultFocusHighlightEnabled = false
+            }
+            desktopChrome = DesktopChromeController(
+                binding = binding.desktopChromeBinding!!,
+                rootOverlayHost = binding.desktopRootOverlayHost!!,
+                contextMenuAnchor = binding.desktopContextMenuAnchor!!,
+                nautilusPill = binding.desktopNautilusPill!!,
+                nautilusText = binding.desktopNautilusText!!,
+                nautilusClearButton = binding.desktopNautilusClearButton!!,
+                colors = colors,
+                listener = createDesktopChromeListener()
+            )
+            binding.breadcrumbLayout.canAcceptDropOnBreadcrumb = { files, targetPath ->
+                canAcceptDropOnDirectory(files, targetPath)
+            }
+            binding.breadcrumbLayout.onDropFilesOnBreadcrumb = { files, targetPath ->
+                onDropFilesOnDirectory(files, targetPath)
+            }
+        }
+
         bottomActionMode = PersistentBarLayoutToolbarActionMode(
             binding.persistentBarLayout, binding.bottomBarLayout, binding.bottomToolbar
         )
-        val contentLayoutInitialPaddingBottom = binding.contentLayout.paddingBottom
-        binding.appBarLayout.addOnOffsetChangedListener { _, verticalOffset ->
-            binding.contentLayout.updatePaddingRelative(
-                bottom = contentLayoutInitialPaddingBottom +
-                    binding.appBarLayout.totalScrollRange + verticalOffset
-            )
-        }
-        binding.appBarLayout.syncBackgroundColorTo(binding.overlayToolbar)
         binding.breadcrumbLayout.setListener(this)
-        if (!(activity.hasSw600Dp && activity.isOrientationLandscape)) {
+        if (!isDesktopSplitLayout) {
             binding.swipeRefreshLayout.setProgressViewEndTarget(
                 true, binding.swipeRefreshLayout.progressViewEndOffset
             )
@@ -341,22 +454,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.swipeRefreshLayout.setOnRefreshListener { this.refresh() }
         layoutManager = GridLayoutManager(activity, 1)
         binding.recyclerView.layoutManager = layoutManager
-        adapter = FileListAdapter(this)
+        adapter = FileListAdapter(this).apply {
+            isDesktopLayout = isDesktopSplitLayout
+        }
         binding.recyclerView.adapter = adapter
         val fastScroller = ThemedFastScroller.create(binding.recyclerView)
-        binding.recyclerView.setOnApplyWindowInsetsListener(
-            ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
-        )
-        binding.speedDialView.inflate(R.menu.file_list_speed_dial)
-        binding.speedDialView.setOnActionSelectedListener {
-            when (it.id) {
-                R.id.action_create_file -> showCreateFileDialog()
-                R.id.action_create_directory -> showCreateDirectoryDialog()
+        if (!isDesktopSplitLayout) {
+            binding.recyclerView.setOnApplyWindowInsetsListener(
+                ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
+            )
+        }
+        setupDesktopEmptySpacePointerHandlers()
+        binding.speedDialView?.let { speedDial ->
+            speedDial.inflate(R.menu.file_list_speed_dial)
+            speedDial.setOnActionSelectedListener {
+                when (it.id) {
+                    R.id.action_create_file -> showCreateFileDialog()
+                    R.id.action_create_directory -> showCreateDirectoryDialog()
+                }
+                speedDial.close()
+                true
             }
-            // Returning false causes the speed dial to close without animation.
-            //return false
-            binding.speedDialView.close()
-            true
         }
 
         // Home dashboard, Trash view, 5s Undo pill, and Multi-Tab bar.
@@ -419,7 +537,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         )
 
-        trashUndoPillController = TrashUndoPillController(binding.trashUndoPill)
+        trashUndoPillController = TrashUndoPillController(binding.trashUndoPill).apply {
+            if (isDesktopSplitLayout) {
+                onVisibilityChanged = { updateNautilusPillCoexistence() }
+            }
+        }
         trashAdapter = TrashListAdapter(object : TrashListAdapter.Listener {
             override fun onRestore(entry: TrashEntry) = restoreTrashEntry(entry)
             override fun onDeleteForever(entry: TrashEntry) = confirmDeleteTrashForever(entry)
@@ -430,24 +552,80 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.trashBinding.emptyTrashButton.setOnClickListener { confirmEmptyTrash() }
 
         tabBarAdapter = TabBarAdapter(
+            isDesktopStyle = isDesktopSplitLayout,
             onSelectTab = { index -> onTabSelected(index) },
-            onCloseTab = { index -> onTabClosed(index) }
+            onCloseTab = { index -> onTabClosed(index) },
+            onDuplicateTab = if (isDesktopSplitLayout) { index -> onTabDuplicated(index) } else null,
+            onCloseOtherTabs = if (isDesktopSplitLayout) { index -> onCloseOtherTabs(index) } else null,
+            onDesktopTabHoverChanged = if (isDesktopSplitLayout) { pos, hovered ->
+                val dec = chromeTabStripDecoration
+                if (dec != null) {
+                    val nextHover = if (hovered) pos else if (dec.hoveredPosition == pos) RecyclerView.NO_POSITION else dec.hoveredPosition
+                    if (dec.hoveredPosition != nextHover) {
+                        dec.hoveredPosition = nextHover
+                        binding.tabBarRecyclerView.invalidateItemDecorations()
+                    }
+                }
+            } else null,
+            desktopInactiveHoverColor = desktopChromeColors?.inactiveTabHoverSurface ?: 0
         )
-        binding.tabBarRecyclerView.layoutManager =
-            LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        if (isDesktopSplitLayout) {
+            binding.tabBarRecyclerView.layoutManager = AdaptiveTabLayoutManager(activity)
+            binding.tabBarRecyclerView.itemAnimator = null
+            val colors = desktopChromeColors ?: DesktopChromeColors.resolve(requireContext())
+            val decoration = ChromeTabStripDecoration(
+                context = requireContext(),
+                colors = colors,
+                cardWidthProvider = {
+                    binding.desktopRightPane?.width?.takeIf { it > 0 }
+                        ?: binding.desktopContentCardLayout?.width ?: 0
+                },
+                rvOffsetInCardProvider = { binding.tabBarRecyclerView.left },
+                onCutoutChanged = { hasCutout, topLeftR, topRightR, gapStart, gapEnd ->
+                    if (binding.tabBarContainer.isVisible) {
+                        binding.desktopContentCardLayout?.setActiveTabCutout(
+                            hasCutout, topLeftR, topRightR, gapStart, gapEnd
+                        )
+                    } else {
+                        binding.desktopContentCardLayout?.clearActiveTabCutout()
+                    }
+                }
+            )
+            chromeTabStripDecoration = decoration
+            binding.tabBarRecyclerView.addItemDecoration(decoration)
+            binding.desktopRightPane?.onBeforeDraw = { syncDesktopActiveTabCutout() }
+            binding.desktopContentCardLayout?.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                syncDesktopActiveTabCutout()
+            }
+            binding.tabBarRecyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                    syncDesktopActiveTabCutout()
+                }
+            })
+            binding.tabBarRecyclerView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                syncDesktopActiveTabCutout()
+            }
+        } else {
+            binding.tabBarRecyclerView.layoutManager =
+                LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+        }
         binding.tabBarRecyclerView.adapter = tabBarAdapter
         binding.newTabButton.setOnClickListener { openNewHomeTab() }
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout) { _, insets ->
-            val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
-            lastBottomSystemInsetPx = sysBottom
-            val d = resources.displayMetrics.density
-            homeController.setBottomPadding((32 * d).roundToInt() + sysBottom)
-            binding.trashBinding.trashRecyclerView.updatePaddingRelative(
-                bottom = (32 * d).roundToInt() + sysBottom
-            )
-            updateUndoPillMargins()
-            insets
+        if (isDesktopSplitLayout) {
+            setupDesktopWindowInsetsAndMetrics()
+        } else {
+            ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout) { _, insets ->
+                val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+                lastBottomSystemInsetPx = sysBottom
+                val d = resources.displayMetrics.density
+                homeController.setBottomPadding((32 * d).roundToInt() + sysBottom)
+                binding.trashBinding.trashRecyclerView.updatePaddingRelative(
+                    bottom = (32 * d).roundToInt() + sysBottom
+                )
+                updateUndoPillMargins()
+                insets
+            }
         }
 
         val viewLifecycleOwner = viewLifecycleOwner
@@ -460,10 +638,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         addOnBackPressedCallback(backCallback)
         viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
         viewModel.searchStateLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
-        addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
-        addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
+        overlayActionMode?.let { addOnBackPressedCallback(it.onBackPressedCallback) }
+        binding.speedDialView?.let { addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(it)) }
         binding.drawerLayout?.let {
             addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
+        }
+        if (isDesktopSplitLayout) {
+            desktopSelectionBackCallback = object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() {
+                    viewModel.clearSelectedFiles()
+                }
+            }.also { addOnBackPressedCallback(it) }
+            desktopPathEditBackCallback = object : OnBackPressedCallback(false) {
+                override fun handleOnBackPressed() {
+                    desktopChrome?.exitPathEditMode()
+                    isEnabled = false
+                }
+            }.also { addOnBackPressedCallback(it) }
         }
 
         if (!viewModel.hasTrail) {
@@ -475,7 +666,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 intent.getBooleanExtra(FileListActivity.EXTRA_PICK_START_ON_HOME, false)
             val returnToCaller =
                 intent.getBooleanExtra(FileListActivity.EXTRA_RETURN_TO_CALLER, false)
-            allowPickOnHome = pickStartOnHome
             pendingHighlightPath = intent.getStringExtra(FileListActivity.EXTRA_HIGHLIGHT_PATH)
                 ?.let { runCatching { Paths.get(java.net.URI.create(it)) }.getOrNull() }
             var isExplicitNavigation = path != null || intent.action == Intent.ACTION_VIEW
@@ -568,6 +758,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 returnToCallerOnBack = returnToCaller
             )
         }
+        // Activate viewTypeLiveData and sortOptionsLiveData first so their path-specific values
+        // are loaded before currentPathLiveData / persistentDrawer observers read viewModel.viewType
+        // or viewModel.sortOptions on w720dp desktop cold start.
+        viewModel.viewTypeLiveData.observe(viewLifecycleOwner) { onViewTypeChanged(it) }
+        viewModel.sortOptionsLiveData.observe(viewLifecycleOwner) { onSortOptionsChanged(it) }
         viewModel.currentPathLiveData.observe(viewLifecycleOwner) { onCurrentPathChanged(it) }
         viewModel.searchViewExpandedLiveData.observe(viewLifecycleOwner) {
             onSearchViewExpandedChanged(it)
@@ -575,16 +770,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
             binding.breadcrumbLayout.setData(it)
         }
-        viewModel.viewTypeLiveData.observe(viewLifecycleOwner) { onViewTypeChanged(it) }
-        // Live data only calls observeForever() on its sources when it is active, so we have to
-        // make view type live data active first (so that it can load its initial value) before we
-        // register another observer that needs to get the view type.
         if (binding.persistentDrawerLayout != null) {
-            Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.observe(viewLifecycleOwner) {
+            viewModel.isDesktopSidebarOpenLiveData.observe(viewLifecycleOwner) {
                 onPersistentDrawerOpenChanged(it)
             }
         }
-        viewModel.sortOptionsLiveData.observe(viewLifecycleOwner) { onSortOptionsChanged(it) }
         viewModel.viewSortPathSpecificLiveData.observe(viewLifecycleOwner) {
             onViewSortPathSpecificChanged(it)
         }
@@ -607,16 +797,49 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.destinationLiveData.observe(viewLifecycleOwner) { onDestinationChanged(it) }
         viewModel.tabsLiveData.observe(viewLifecycleOwner) { tabs ->
             val idx = viewModel.activeTabIndex
-            tabBarAdapter.submit(tabs, idx)
-            if (idx in 0 until tabBarAdapter.itemCount) {
-                binding.tabBarRecyclerView.scrollToPosition(idx)
+            chromeTabStripDecoration?.hoveredPosition = RecyclerView.NO_POSITION
+            chromeTabStripDecoration?.activePosition = idx
+            if (isDesktopSplitLayout) {
+                syncDesktopActiveTabCutout()
             }
+            tabBarAdapter.submit(tabs, idx) {
+                if (isAdded && idx in 0 until tabBarAdapter.itemCount) {
+                    binding.tabBarRecyclerView.scrollToPosition(idx)
+                }
+                if (isAdded && isDesktopSplitLayout) {
+                    syncDesktopActiveTabCutout()
+                    binding.tabBarRecyclerView.invalidateItemDecorations()
+                    binding.tabBarRecyclerView.post {
+                        if (isAdded) syncDesktopActiveTabCutout()
+                    }
+                }
+            }
+            desktopChrome?.updateHistoryButtons(
+                viewModel.canGoBackInHistory,
+                viewModel.canGoForwardInHistory
+            )
         }
         viewModel.activeTabIndexLiveData.observe(viewLifecycleOwner) { idx ->
-            tabBarAdapter.submit(viewModel.tabsLiveData.value.orEmpty(), idx)
-            if (idx >= 0 && idx < tabBarAdapter.itemCount) {
-                binding.tabBarRecyclerView.scrollToPosition(idx)
+            chromeTabStripDecoration?.activePosition = idx
+            if (isDesktopSplitLayout) {
+                syncDesktopActiveTabCutout()
             }
+            tabBarAdapter.submit(viewModel.tabsLiveData.value.orEmpty(), idx) {
+                if (isAdded && idx in 0 until tabBarAdapter.itemCount) {
+                    binding.tabBarRecyclerView.scrollToPosition(idx)
+                }
+                if (isAdded && isDesktopSplitLayout) {
+                    syncDesktopActiveTabCutout()
+                    binding.tabBarRecyclerView.invalidateItemDecorations()
+                    binding.tabBarRecyclerView.post {
+                        if (isAdded) syncDesktopActiveTabCutout()
+                    }
+                }
+            }
+            desktopChrome?.updateHistoryButtons(
+                viewModel.canGoBackInHistory,
+                viewModel.canGoForwardInHistory
+            )
         }
         Settings.SHOW_TABS_ON_PHONE.observe(viewLifecycleOwner) { updateTabBarVisibility() }
         FavoritesStore.urisLiveData.observe(viewLifecycleOwner) { uris ->
@@ -634,6 +857,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             homeController.setTrashSummary(entries.size, totalSize)
             if (viewModel.destination == ExplorerDestination.TRASH) {
                 updateTrashListUi(entries)
+            } else if (viewModel.destination == ExplorerDestination.DIRECTORY) {
+                volumeSpaceCache.clear()
+                refreshDesktopVolumeSpace()
             }
         }
         Settings.TRASH_RETENTION_DAYS.observe(viewLifecycleOwner) {
@@ -658,8 +884,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         FileJobService.activeJobsLiveData.observe(viewLifecycleOwner) { jobs ->
             updateTransfersActionItem(jobs)
+            if (jobs.isEmpty()) {
+                volumeSpaceCache.clear()
+                refreshDesktopVolumeSpace()
+            }
         }
         updateTabBarVisibility()
+        if (isDesktopSplitLayout && viewModel.isSearchViewExpanded) {
+            desktopChrome?.openSearch(viewModel.searchViewQuery)
+        }
 
         if (savedInstanceState == null &&
             args.intent.getBooleanExtra(FileListActivity.EXTRA_OPEN_TRANSFERS, false)
@@ -678,10 +911,39 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun onDestroyView() {
+        debouncedSearchRunnable.cancel()
+        pendingDesktopMetricsRunnable?.let { binding.desktopRightPane?.removeCallbacks(it) }
+        pendingDesktopMetricsRunnable = null
+        pendingDesktopMetricsAfterSettle = false
+        lastMeasuredDesktopPaneWidthDp = 0
+        lastMeasuredSidebarOpen = null
+        isChromeCompactForIme = false
+        isDesktopListLoadingEmpty = false
+        isDesktopListFailedEmpty = false
         recentsJob?.cancel()
         favoritesJob?.cancel()
         trashRefreshJob?.cancel()
+        volumeSpaceJob?.cancel()
+        pathResolveJob?.cancel()
+        binding.persistentDrawerLayout?.let { drawer ->
+            drawer.onBeforeContentMeasure = null
+            drawer.onDrawerOpenStateSettled = null
+            drawer.isTouchSwipeEnabled = false
+            drawer.edgeOpenInsetPx = 0
+            ViewCompat.setOnApplyWindowInsetsListener(drawer, null)
+        }
+        binding.desktopRightPane?.onBeforeDraw = null
+        ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout, null)
+        binding.breadcrumbLayout.onEmptyAreaClick = null
+        binding.breadcrumbLayout.canAcceptDropOnBreadcrumb = null
+        binding.breadcrumbLayout.onDropFilesOnBreadcrumb = null
+        chromeTabStripDecoration = null
+        desktopChromeColors = null
+        desktopChrome = null
+        menuBinding = null
+        overlayActionMode = null
         if (this::trashUndoPillController.isInitialized) {
+            trashUndoPillController.onVisibilityChanged = null
             trashUndoPillController.dismiss(immediate = true)
         }
         super.onDestroyView()
@@ -711,6 +973,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
+        if (isDesktopSplitLayout) return
 
         menuBinding = MenuBinding.inflate(menu, inflater)
         setUpSearchView()
@@ -719,18 +982,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun setUpTransfersActionView() {
-        val actionView = menuBinding.transfersItem.actionView ?: return
+        val actionView = menuBinding?.transfersItem?.actionView ?: return
         actionView.findViewById<View>(R.id.transfersPillButton)?.setOnClickListener {
             FileJobsDialog.show(requireContext(), viewLifecycleOwner)
         }
     }
 
     private fun updateTransfersActionItem(jobs: List<FileJobSnapshot>) {
-        if (!this::menuBinding.isInitialized) return
+        desktopChrome?.updateTransfers(jobs)
+        if (isDesktopSplitLayout) {
+            updateDesktopToolbarActions()
+        }
+        val mb = menuBinding ?: return
         val hasJobs = jobs.isNotEmpty()
-        menuBinding.transfersItem.isVisible = hasJobs
+        mb.transfersItem.isVisible = hasJobs
         if (!hasJobs) return
-        val actionView = menuBinding.transfersItem.actionView ?: return
+        val actionView = mb.transfersItem.actionView ?: return
         val spinner = actionView.findViewById<View>(R.id.transfersSpinner)
         val pausedIcon = actionView.findViewById<ImageView>(R.id.transfersPausedIcon)
         val label = actionView.findViewById<TextView>(R.id.transfersLabel)
@@ -745,7 +1012,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun setUpSearchView() {
-        val searchView = menuBinding.searchItem.actionView as FixQueryChangeSearchView
+        val mb = menuBinding ?: return
+        val searchView = mb.searchItem.actionView as FixQueryChangeSearchView
         // MenuItem.OnActionExpandListener.onMenuItemActionExpand() is called before SearchView
         // resets the query.
         searchView.setOnSearchClickListener {
@@ -754,7 +1022,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             debouncedSearchRunnable()
         }
         // SearchView.OnCloseListener.onClose() is not always called.
-        menuBinding.searchItem.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
+        mb.searchItem.setOnActionExpandListener(object : MenuItem.OnActionExpandListener {
             override fun onMenuItemActionExpand(item: MenuItem): Boolean {
                 viewModel.isSearchViewExpanded = true
                 return true
@@ -771,40 +1039,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         })
         searchView.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String): Boolean {
-                debouncedSearchRunnable.cancel()
-                viewModel.searchViewQuery = query
-                hideSoftKeyboard()
-                when (viewModel.destination) {
-                    ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
-                        updateVirtualFileListView()
-                    ExplorerDestination.TRASH ->
-                        updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
-                    ExplorerDestination.HOME -> {
-                        if (query.isNotBlank()) {
-                            AppLogStore.logActivity(
-                                requireContext(),
-                                "SEARCH",
-                                "Submit=\"$query\" in HOME (${viewModel.currentPath.toUserFriendlyString()})"
-                            )
-                            viewModel.search(query)
-                            applyDestinationUi()
-                        } else if (viewModel.searchState.isSearching) {
-                            stopSearchAndRestoreImmediately()
-                        }
-                    }
-                    ExplorerDestination.DIRECTORY -> {
-                        if (query.isNotBlank()) {
-                            AppLogStore.logActivity(
-                                requireContext(),
-                                "SEARCH",
-                                "Submit=\"$query\" in ${viewModel.currentPath.toUserFriendlyString()}"
-                            )
-                            viewModel.search(query)
-                        } else if (viewModel.searchState.isSearching) {
-                            stopSearchAndRestoreImmediately()
-                        }
-                    }
-                }
+                submitSearchQuery(query)
                 return true
             }
 
@@ -812,26 +1047,70 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 if (searchView.shouldIgnoreQueryChange) {
                     return false
                 }
-                viewModel.searchViewQuery = query
-                when (viewModel.destination) {
-                    ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
-                        updateVirtualFileListView()
-                    ExplorerDestination.TRASH ->
-                        updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
-                    else -> debouncedSearchRunnable()
-                }
+                handleSearchQueryChanged(query)
                 return false
             }
         })
         if (viewModel.isSearchViewExpanded) {
-            menuBinding.searchItem.expandActionView()
+            mb.searchItem.expandActionView()
+        }
+    }
+
+    private fun submitSearchQuery(query: String) {
+        debouncedSearchRunnable.cancel()
+        viewModel.searchViewQuery = query
+        hideSoftKeyboard()
+        when (viewModel.destination) {
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
+                updateVirtualFileListView()
+            ExplorerDestination.TRASH ->
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+            ExplorerDestination.HOME -> {
+                if (query.isNotBlank()) {
+                    AppLogStore.logActivity(
+                        requireContext(),
+                        "SEARCH",
+                        "Submit=\"$query\" in HOME (${viewModel.currentPath.toUserFriendlyString()})"
+                    )
+                    viewModel.search(query)
+                    applyDestinationUi()
+                } else if (viewModel.searchState.isSearching) {
+                    stopSearchAndRestoreImmediately()
+                }
+            }
+            ExplorerDestination.DIRECTORY -> {
+                if (query.isNotBlank()) {
+                    AppLogStore.logActivity(
+                        requireContext(),
+                        "SEARCH",
+                        "Submit=\"$query\" in ${viewModel.currentPath.toUserFriendlyString()}"
+                    )
+                    viewModel.search(query)
+                } else if (viewModel.searchState.isSearching) {
+                    stopSearchAndRestoreImmediately()
+                }
+            }
+        }
+    }
+
+    private fun handleSearchQueryChanged(query: String) {
+        viewModel.searchViewQuery = query
+        when (viewModel.destination) {
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES ->
+                updateVirtualFileListView()
+            ExplorerDestination.TRASH ->
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+            else -> debouncedSearchRunnable()
         }
     }
 
     private fun collapseSearchView() {
         debouncedSearchRunnable.cancel()
-        if (this::menuBinding.isInitialized && menuBinding.searchItem.isActionViewExpanded) {
-            menuBinding.searchItem.collapseActionView()
+        val mb = menuBinding
+        if (mb != null && mb.searchItem.isActionViewExpanded) {
+            mb.searchItem.collapseActionView()
+        } else if (desktopChrome?.isSearchBarVisible == true) {
+            desktopChrome?.closeSearch(notifyListener = true)
         } else if (viewModel.isSearchViewExpanded || viewModel.searchState.isSearching) {
             viewModel.isSearchViewExpanded = false
             viewModel.searchViewQuery = ""
@@ -842,6 +1121,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun stopSearchAndRestoreImmediately() {
         val wasSearching = viewModel.searchState.isSearching
+        isDesktopListLoadingEmpty = false
+        isDesktopListFailedEmpty = false
         viewModel.stopSearching()
         when (viewModel.destination) {
             ExplorerDestination.HOME -> applyDestinationUi()
@@ -858,7 +1139,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         adapter.showOpenLocation = false
                         adapter.showOpenInNewTab = isTabBarVisible
                         adapter.replaceListAndIsSearching(visible, false)
-                        binding.toolbar.subtitle = getSubtitle(visible)
+                        setChromeSubtitle(getSubtitle(visible))
+                        updateDesktopStatusLeft(visible)
                         binding.emptyView.setText(R.string.file_list_empty)
                         binding.emptyView.isVisible = visible.isEmpty()
                         binding.progress.isVisible = false
@@ -867,11 +1149,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 }
             }
         }
+        updateDesktopColumnHeaders()
     }
 
     private fun isSearchActive(): Boolean =
         viewModel.isSearchViewExpanded ||
-            (this::menuBinding.isInitialized && menuBinding.searchItem.isActionViewExpanded) ||
+            (menuBinding?.searchItem?.isActionViewExpanded == true) ||
+            (desktopChrome?.isSearchBarVisible == true) ||
             viewModel.searchState.isSearching
 
     private fun isImeVisible(): Boolean {
@@ -884,9 +1168,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val act = activity ?: return
         val root = view ?: return
         WindowInsetsControllerCompat(act.window, root).hide(WindowInsetsCompat.Type.ime())
-        if (this::menuBinding.isInitialized) {
-            menuBinding.searchItem.actionView?.clearFocus()
-        }
+        menuBinding?.searchItem?.actionView?.clearFocus()
     }
 
     override fun onPrepareOptionsMenu(menu: Menu) {
@@ -902,9 +1184,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             android.R.id.home -> {
                 binding.drawerLayout?.openDrawer(GravityCompat.START)
                 if (binding.persistentDrawerLayout != null) {
-                    Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.putValue(
-                        !Settings.FILE_LIST_PERSISTENT_DRAWER_OPEN.valueCompat
-                    )
+                    viewModel.toggleDesktopSidebar()
                 }
                 true
             }
@@ -1011,11 +1291,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val pickOptions = viewModel.pickOptions
         val canSelectAll = pickOptions == null || pickOptions.allowMultiple
         val showHidden = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
-        val title = binding.toolbar.title?.takeIf { it.isNotBlank() }
+        val title = lastTitleText?.takeIf { it.isNotBlank() }
             ?: getString(R.string.menu_more_options)
         com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
             .title(title)
-            .subtitle(binding.toolbar.subtitle)
+            .subtitle(lastSubtitleText)
             .section(R.string.file_list_menu_navigation_section)
             .group {
                 action(
@@ -1057,6 +1337,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             .section(R.string.file_list_menu_folder_section)
             .group {
+                if (isDesktopSplitLayout && pickOptions == null &&
+                    viewModel.destination == ExplorerDestination.DIRECTORY &&
+                    !viewModel.currentPath.fileSystem.isReadOnly
+                ) {
+                    action(
+                        titleRes = R.string.desktop_context_new_folder,
+                        iconRes = R.drawable.ic_create_new_folder_24dp,
+                        onClick = { showCreateDirectoryDialog() }
+                    )
+                    action(
+                        titleRes = R.string.desktop_context_new_file,
+                        iconRes = R.drawable.add_icon_white_24dp,
+                        onClick = { showCreateFileDialog() }
+                    )
+                }
                 action(
                     titleRes = R.string.share,
                     iconRes = R.drawable.ic_pdf_share_24dp,
@@ -1109,7 +1404,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                             onClick = { extractFiles(viewModel.selectedFiles) }
                         )
                     }
-                    if (!viewModel.currentPath.fileSystem.isReadOnly) {
+                    if (viewModel.destination == ExplorerDestination.DIRECTORY &&
+                        !viewModel.currentPath.fileSystem.isReadOnly
+                    ) {
                         action(
                             titleRes = R.string.file_list_select_action_archive,
                             iconRes = R.drawable.file_icon_white_24dp,
@@ -1121,6 +1418,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         iconRes = R.drawable.ic_pdf_share_24dp,
                         onClick = { shareFiles(viewModel.selectedFiles) }
                     )
+                    if (files.size == 1) {
+                        action(
+                            titleRes = R.string.file_item_action_properties,
+                            iconRes = R.drawable.about_icon_white_24dp,
+                            onClick = { viewModel.selectedFiles.singleOrNull()?.let { showPropertiesDialog(it) } }
+                        )
+                    }
                     action(
                         titleRes = R.string.select_all,
                         iconRes = R.drawable.ic_pdf_select_all_24dp,
@@ -1131,7 +1435,358 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .show()
     }
 
+    private fun showDesktopSelectionMoreOptionsDialog() {
+        val files = viewModel.selectedFiles
+        if (files.isEmpty()) {
+            showMoreOptionsDialog()
+            return
+        }
+        val ctx = requireContext()
+        val anyReadOnly = files.any { it.path.fileSystem.isReadOnly }
+        val allArchivePaths = files.all { it.path.isArchivePath }
+        val allFavorites = FavoritesStore.areAllFavorites(ctx, files)
+        val writableDir = viewModel.destination == ExplorerDestination.DIRECTORY &&
+            viewModel.hasTrail && !viewModel.currentPath.fileSystem.isReadOnly
+        val hasPaste = viewModel.pasteState.files.isNotEmpty()
+        val title = getString(R.string.file_list_select_title_format, files.size)
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(ctx)
+            .title(title)
+            .group {
+                if (!anyReadOnly) {
+                    action(
+                        titleRes = R.string.cut,
+                        iconRes = R.drawable.cut_icon_control_normal_24dp,
+                        onClick = { cutFiles(viewModel.selectedFiles) }
+                    )
+                }
+                action(
+                    titleRes = if (allArchivePaths) R.string.file_list_select_action_extract else R.string.copy,
+                    iconRes = if (allArchivePaths) R.drawable.extract_icon_control_normal_24dp else R.drawable.copy_icon_control_normal_24dp,
+                    onClick = { copyFiles(viewModel.selectedFiles) }
+                )
+                if (writableDir && hasPaste) {
+                    action(
+                        titleRes = R.string.paste,
+                        iconRes = R.drawable.paste_icon_control_normal_24dp,
+                        onClick = { pasteFiles(viewModel.currentPath) }
+                    )
+                }
+                if (files.size == 1 && !anyReadOnly) {
+                    action(
+                        titleRes = R.string.rename,
+                        iconRes = R.drawable.edit_icon,
+                        onClick = { viewModel.selectedFiles.singleOrNull()?.let { showRenameFileDialog(it) } }
+                    )
+                }
+                if (!anyReadOnly) {
+                    action(
+                        titleRes = R.string.delete,
+                        iconRes = R.drawable.delete_icon_control_normal_24dp,
+                        onClick = { confirmDeleteFiles(viewModel.selectedFiles) }
+                    )
+                }
+            }
+            .group {
+                action(
+                    titleRes = if (allFavorites) R.string.action_remove_favorite else R.string.action_add_favorite,
+                    iconRes = if (allFavorites) R.drawable.ic_star_filled_control_normal_24dp else R.drawable.ic_star_outline_control_normal_24dp,
+                    onClick = { toggleFavoritesForSelection(viewModel.selectedFiles) }
+                )
+                if (files.all { it.isArchiveFile } && !allArchivePaths) {
+                    action(
+                        titleRes = R.string.file_list_select_action_extract,
+                        iconRes = R.drawable.extract_icon_control_normal_24dp,
+                        onClick = { extractFiles(viewModel.selectedFiles) }
+                    )
+                }
+                if (writableDir) {
+                    action(
+                        titleRes = R.string.file_list_select_action_archive,
+                        iconRes = R.drawable.file_icon_white_24dp,
+                        onClick = { showCreateArchiveDialog(viewModel.selectedFiles) }
+                    )
+                }
+                action(
+                    titleRes = R.string.share,
+                    iconRes = R.drawable.ic_pdf_share_24dp,
+                    onClick = { shareFiles(viewModel.selectedFiles) }
+                )
+                if (files.size == 1) {
+                    action(
+                        titleRes = R.string.file_item_action_properties,
+                        iconRes = R.drawable.about_icon_white_24dp,
+                        onClick = { viewModel.selectedFiles.singleOrNull()?.let { showPropertiesDialog(it) } }
+                    )
+                }
+            }
+            .group {
+                action(
+                    titleRes = R.string.select_all,
+                    iconRes = R.drawable.ic_pdf_select_all_24dp,
+                    onClick = { selectAllFiles() }
+                )
+                action(
+                    titleRes = R.string.desktop_clear_selection,
+                    iconRes = R.drawable.close_icon_control_normal_24dp,
+                    onClick = { viewModel.clearSelectedFiles() }
+                )
+            }
+            .show()
+    }
+
+    fun handleDesktopGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!isAdded || view == null || !this::binding.isInitialized || !this::layoutManager.isInitialized) {
+            return false
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_BUTTON_PRESS -> {
+                return when (event.actionButton) {
+                    MotionEvent.BUTTON_BACK -> {
+                        navigateHistoryBack()
+                        true
+                    }
+                    MotionEvent.BUTTON_FORWARD -> {
+                        navigateHistoryForward()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            MotionEvent.ACTION_BUTTON_RELEASE -> {
+                return event.actionButton == MotionEvent.BUTTON_BACK ||
+                    event.actionButton == MotionEvent.BUTTON_FORWARD
+            }
+            else -> return false
+        }
+    }
+
+    fun handleDesktopKeyEvent(event: KeyEvent): Boolean {
+        if (!isAdded || view == null || !this::binding.isInitialized || !this::layoutManager.isInitialized) {
+            return false
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return false
+        if (event.repeatCount > 0) return false
+        val focused = activity?.currentFocus
+        val isEditTextFocused = focused is EditText
+        val isFocusInListOrRoot = focused == null ||
+            focused === binding.recyclerView ||
+            isDescendantOf(focused, binding.recyclerView)
+        val hasCtrlOnly = event.hasModifiers(KeyEvent.META_CTRL_ON)
+        val hasCtrlShift = event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        val hasAltOnly = event.hasModifiers(KeyEvent.META_ALT_ON)
+        val hasShiftOnly = event.hasModifiers(KeyEvent.META_SHIFT_ON)
+        val hasNoMods = event.hasNoModifiers()
+
+        val action: DesktopInteractionLogic.ExplorerShortcutAction = when {
+            event.keyCode == KeyEvent.KEYCODE_ESCAPE && hasNoMods ->
+                DesktopInteractionLogic.ExplorerShortcutAction.ESCAPE
+            event.keyCode == KeyEvent.KEYCODE_L && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.EDIT_PATH
+            event.keyCode == KeyEvent.KEYCODE_F && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.SEARCH
+            (event.keyCode == KeyEvent.KEYCODE_F9 && hasNoMods) ||
+                (event.keyCode == KeyEvent.KEYCODE_B && hasCtrlOnly) ->
+                DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_SIDEBAR
+            event.keyCode == KeyEvent.KEYCODE_T && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.NEW_TAB
+            event.keyCode == KeyEvent.KEYCODE_W && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.CLOSE_TAB
+            event.keyCode == KeyEvent.KEYCODE_TAB && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.NEXT_TAB
+            event.keyCode == KeyEvent.KEYCODE_TAB && hasCtrlShift ->
+                DesktopInteractionLogic.ExplorerShortcutAction.PREV_TAB
+            event.keyCode == KeyEvent.KEYCODE_N && hasCtrlShift ->
+                DesktopInteractionLogic.ExplorerShortcutAction.NEW_FOLDER
+            event.keyCode == KeyEvent.KEYCODE_A && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.SELECT_ALL
+            event.keyCode == KeyEvent.KEYCODE_C && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.COPY
+            event.keyCode == KeyEvent.KEYCODE_X && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.CUT
+            event.keyCode == KeyEvent.KEYCODE_V && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.PASTE
+            event.keyCode == KeyEvent.KEYCODE_R && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.REFRESH
+            event.keyCode == KeyEvent.KEYCODE_F5 && hasNoMods ->
+                DesktopInteractionLogic.ExplorerShortcutAction.REFRESH
+            event.keyCode == KeyEvent.KEYCODE_H && hasCtrlOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_HIDDEN
+            event.keyCode == KeyEvent.KEYCODE_F2 && hasNoMods ->
+                DesktopInteractionLogic.ExplorerShortcutAction.RENAME
+            event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL && hasShiftOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.PERMANENT_DELETE
+            event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL && hasNoMods ->
+                DesktopInteractionLogic.ExplorerShortcutAction.TRASH_OR_DELETE
+            event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && hasAltOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.HISTORY_BACK
+            event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && hasAltOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.HISTORY_FORWARD
+            event.keyCode == KeyEvent.KEYCODE_DPAD_UP && hasAltOnly ->
+                DesktopInteractionLogic.ExplorerShortcutAction.NAVIGATE_UP
+            (event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+                hasNoMods ->
+                DesktopInteractionLogic.ExplorerShortcutAction.OPEN_SELECTED
+            else -> return false
+        }
+
+        val selected = viewModel.selectedFiles
+        val pick = viewModel.pickOptions
+        val ctx = DesktopInteractionLogic.ShortcutContext(
+            destination = viewModel.destination,
+            isPickMode = pick != null,
+            allowPickMultiple = pick?.allowMultiple == true,
+            isCurrentDirReadOnly = viewModel.hasTrail && viewModel.currentPath.fileSystem.isReadOnly,
+            selectedCount = selected.size,
+            anySelectedReadOnly = selected.any { it.path.fileSystem.isReadOnly },
+            hasPasteFiles = viewModel.pasteState.files.isNotEmpty(),
+            tabCount = viewModel.tabsLiveData.value?.size ?: 1,
+            isTabsVisible = isTabBarVisible,
+            isTextFieldFocused = isEditTextFocused,
+            isFocusInListOrRoot = isFocusInListOrRoot
+        )
+        if (!DesktopInteractionLogic.isShortcutAllowed(action, ctx)) {
+            return false
+        }
+        return executeDesktopShortcut(action)
+    }
+
+    private fun executeDesktopShortcut(action: DesktopInteractionLogic.ExplorerShortcutAction): Boolean {
+        val selected = viewModel.selectedFiles
+        return when (action) {
+            DesktopInteractionLogic.ExplorerShortcutAction.ESCAPE -> {
+                when {
+                    desktopChrome?.isPathEditActive == true -> {
+                        desktopChrome?.exitPathEditMode()
+                        desktopPathEditBackCallback?.isEnabled = false
+                        true
+                    }
+                    selected.isNotEmpty() -> {
+                        viewModel.clearSelectedFiles()
+                        true
+                    }
+                    isSearchActive() -> {
+                        collapseSearchView()
+                        true
+                    }
+                    else -> false
+                }
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.EDIT_PATH -> {
+                if (desktopChrome != null) {
+                    openDesktopPathEditor()
+                } else {
+                    showNavigateToPathDialog()
+                }
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.SEARCH -> {
+                if (desktopChrome != null) {
+                    openDesktopSearch(viewModel.searchViewQuery)
+                } else {
+                    menuBinding?.searchItem?.expandActionView()
+                }
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_SIDEBAR -> {
+                if (binding.persistentDrawerLayout != null) {
+                    viewModel.toggleDesktopSidebar()
+                    true
+                } else {
+                    val drawer = binding.drawerLayout ?: return false
+                    if (drawer.isDrawerOpen(GravityCompat.START)) {
+                        drawer.closeDrawer(GravityCompat.START)
+                    } else {
+                        drawer.openDrawer(GravityCompat.START)
+                    }
+                    true
+                }
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.NEW_TAB -> {
+                openNewHomeTab()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.CLOSE_TAB -> {
+                onTabClosed(viewModel.activeTabIndex)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.NEXT_TAB -> {
+                val count = viewModel.tabsLiveData.value?.size ?: 1
+                if (count > 1) onTabSelected((viewModel.activeTabIndex + 1) % count)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.PREV_TAB -> {
+                val count = viewModel.tabsLiveData.value?.size ?: 1
+                if (count > 1) onTabSelected((viewModel.activeTabIndex - 1 + count) % count)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.SELECT_ALL -> {
+                selectAllFiles()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.COPY -> {
+                copyFiles(selected)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.CUT -> {
+                cutFiles(selected)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.PASTE -> {
+                pasteFiles(currentPath)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.RENAME -> {
+                selected.singleOrNull()?.let { showRenameFileDialog(it) }
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.TRASH_OR_DELETE -> {
+                confirmDeleteFiles(selected)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.PERMANENT_DELETE -> {
+                ConfirmDeleteFilesDialogFragment.show(selected, this)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.NEW_FOLDER -> {
+                showCreateDirectoryDialog()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.REFRESH -> {
+                refresh()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_HIDDEN -> {
+                setShowHiddenFiles(!Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat)
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.HISTORY_BACK -> {
+                navigateHistoryBack()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.HISTORY_FORWARD -> {
+                navigateHistoryForward()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.NAVIGATE_UP -> {
+                navigateUp()
+                true
+            }
+            DesktopInteractionLogic.ExplorerShortcutAction.OPEN_SELECTED -> {
+                val item = selected.singleOrNull() ?: return false
+                viewModel.clearSelectedFiles()
+                openFile(item)
+                true
+            }
+        }
+    }
+
     fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        if (!isAdded || view == null || !this::binding.isInitialized ||
+            !this::bottomActionMode.isInitialized
+        ) {
+            return false
+        }
+        if (activity?.currentFocus is EditText) return false
         if (bottomActionMode.isActive) {
             val menu = bottomActionMode.menu
             menu.setQwertyMode(
@@ -1141,73 +1796,59 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 return true
             }
         }
-        if (overlayActionMode.isActive) {
-            val menu = overlayActionMode.menu
+        val activeOverlay = overlayActionMode
+        if (activeOverlay != null && activeOverlay.isActive) {
+            val menu = activeOverlay.menu
             menu.setQwertyMode(
                 KeyCharacterMap.load(event.deviceId).keyboardType != KeyCharacterMap.NUMERIC
             )
             if (menu.performShortcut(keyCode, event, 0)) {
                 return true
             }
-            if (keyCode == KeyEvent.KEYCODE_A &&
-                (viewModel.pickOptions == null || viewModel.pickOptions!!.allowMultiple)
-            ) {
-                selectAllFiles()
-                return true
-            }
         }
-        return when (keyCode) {
-            KeyEvent.KEYCODE_L -> {
-                showNavigateToPathDialog()
-                true
-            }
-            KeyEvent.KEYCODE_R -> {
-                refresh()
-                true
-            }
-            KeyEvent.KEYCODE_A -> {
-                val pick = viewModel.pickOptions
-                if (pick == null || pick.allowMultiple) {
-                    selectAllFiles()
-                    true
-                } else {
-                    false
-                }
-            }
-            KeyEvent.KEYCODE_H -> {
-                setShowHiddenFiles(!Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat)
-                true
-            }
-            else -> false
-        }
+        return false
     }
 
     private fun onPersistentDrawerOpenChanged(open: Boolean) {
+        val animate = hasSyncedInitialSidebarState
+        hasSyncedInitialSidebarState = true
         binding.persistentDrawerLayout?.let {
             if (open) {
-                it.openDrawer(GravityCompat.START)
+                it.openDrawer(GravityCompat.START, animate)
             } else {
-                it.closeDrawer(GravityCompat.START)
+                it.closeDrawer(GravityCompat.START, animate)
             }
+            ViewCompat.requestApplyInsets(it)
         }
-        updateSpanCount()
+        desktopChrome?.setSidebarOpen(open)
         if (this::homeController.isInitialized) {
-            var widthDp = resources.configuration.screenWidthDp
-            val persistentDrawerLayout = binding.persistentDrawerLayout
-            if (persistentDrawerLayout != null &&
-                persistentDrawerLayout.isDrawerOpen(GravityCompat.START)
-            ) {
-                widthDp -= getDimensionDp(R.dimen.navigation_max_width).roundToInt()
-            }
-            homeController.updateFolderSpanCount(widthDp)
+            homeController.setCollectionsVisible(!isDesktopSplitLayout || !open)
+            val widthDp = computeEstimatedDesktopPaneWidthDp(open)
+            homeController.updateDesktopMetrics(widthDp)
         }
+        updateSpanCount(targetSidebarOpen = open)
+        updateDesktopToolbarActions()
+        updateNautilusPillCoexistence()
     }
 
     private fun onCurrentPathChanged(path: Path) {
+        if (!viewModel.isNavigatingHistory) {
+            pendingHistoryFailureToast = false
+        }
         updateOverlayToolbar()
         updateBottomToolbar()
         syncCurrentTabTitle()
+        if (!viewModel.isSwitchingTab && !viewModel.isNavigatingHistory &&
+            viewModel.destination == ExplorerDestination.DIRECTORY
+        ) {
+            viewModel.recordCurrentInHistory(
+                title = computeTabTitle(ExplorerDestination.DIRECTORY, path),
+                scrollStateToSaveOnPrevious = layoutManager.onSaveInstanceState()
+            )
+        }
         updateBackCallbackEnabled()
+        updateDesktopChromeHeaderAndColumns()
+        refreshDesktopVolumeSpace()
         if (!viewModel.isSwitchingTab && viewModel.destination == ExplorerDestination.DIRECTORY) {
             AppLogStore.logActivity(
                 requireContext(),
@@ -1239,8 +1880,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             viewModel.lastDirectoryPath == viewModel.currentPath &&
             viewModel.lastDirectoryFiles != null
         if (keepCachedUnfiltered) {
+            isDesktopListLoadingEmpty = false
+            isDesktopListFailedEmpty = false
             val cachedVisible = filterDirectoryFiles(viewModel.lastDirectoryFiles!!)
-            binding.toolbar.subtitle = getSubtitle(cachedVisible)
+            setChromeSubtitle(getSubtitle(cachedVisible))
+            updateDesktopStatusLeft(cachedVisible)
             binding.progress.isVisible = false
             binding.errorText.isVisible = false
             binding.emptyView.setText(R.string.file_list_empty)
@@ -1251,13 +1895,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             adapter.replaceListAndIsSearching(cachedVisible, false)
             return
         }
-        when {
-            stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
-            stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
-            else -> binding.toolbar.subtitle = getSubtitle(filterDirectoryFiles(files!!))
-        }
         val visibleFiles = files?.let { filterDirectoryFiles(it) }
         val hasFiles = !visibleFiles.isNullOrEmpty()
+        isDesktopListLoadingEmpty = stateful is Loading && !hasFiles && !isSearching
+        isDesktopListFailedEmpty = stateful is Failure && !hasFiles
+        when {
+            stateful is Failure -> {
+                setChromeSubtitle(getString(R.string.error))
+                updateDesktopStatusLeft(visibleFiles.orEmpty())
+                if (pendingHistoryFailureToast) {
+                    pendingHistoryFailureToast = false
+                    showToast(R.string.desktop_history_target_unavailable)
+                }
+            }
+            stateful is Loading && !isSearching -> {
+                setChromeSubtitle(getString(R.string.loading))
+                updateDesktopNautilusPill()
+            }
+            else -> {
+                val safeFiles = visibleFiles.orEmpty()
+                setChromeSubtitle(getSubtitle(safeFiles))
+                updateDesktopStatusLeft(safeFiles)
+            }
+        }
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
         binding.progress.fadeToVisibilityUnsafe(stateful is Loading && !(hasFiles || isSearching))
         binding.errorText.fadeToVisibilityUnsafe(stateful is Failure && !hasFiles)
@@ -1288,7 +1948,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             adapter.clear()
         }
         if (stateful is Success && dest == ExplorerDestination.DIRECTORY) {
+            pendingHistoryFailureToast = false
             val highlight = pendingHighlightPath
+            val histScroll = viewModel.pendingHistoryScrollState
+            viewModel.pendingHistoryScrollState = null
             if (highlight != null) {
                 val pos = adapter.findFilePosition(highlight)
                 if (pos >= 0) {
@@ -1305,10 +1968,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 } else {
                     pendingHighlightPath = null
-                    viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                    (histScroll ?: viewModel.pendingState)?.let { layoutManager.onRestoreInstanceState(it) }
                 }
             } else {
-                viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
+                (histScroll ?: viewModel.pendingState)?.let { layoutManager.onRestoreInstanceState(it) }
             }
         }
     }
@@ -1344,19 +2007,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateSpanCount()
         adapter.viewType = viewType
         updateViewSortMenuItems()
+        updateDesktopChromeHeaderAndColumns()
     }
 
-    private fun updateSpanCount() {
-        layoutManager.spanCount = when (viewModel.viewType) {
+    private fun updateSpanCount(targetSidebarOpen: Boolean = viewModel.isDesktopSidebarOpen) {
+        val targetSpans = when (viewModel.viewType) {
             FileViewType.LIST -> 1
             FileViewType.GRID -> {
-                var widthDp = resources.configuration.screenWidthDp
-                val persistentDrawerLayout = binding.persistentDrawerLayout
-                if (persistentDrawerLayout != null &&
-                    persistentDrawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    widthDp -= getDimensionDp(R.dimen.navigation_max_width).roundToInt()
+                if (isDesktopSplitLayout) {
+                    val widthDp = computeEstimatedDesktopPaneWidthDp(targetSidebarOpen)
+                    DesktopInteractionLogic.computeDesktopGridSpanCount(widthDp)
+                } else {
+                    val widthDp = resources.configuration.screenWidthDp
+                    (widthDp / 180).coerceAtLeast(2)
                 }
-                (widthDp / 180).coerceAtLeast(2)
+            }
+        }
+        if (layoutManager.spanCount != targetSpans) {
+            binding.recyclerView.post {
+                if (isAdded && layoutManager.spanCount != targetSpans) {
+                    layoutManager.spanCount = targetSpans
+                }
             }
         }
     }
@@ -1364,6 +2035,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onSortOptionsChanged(sortOptions: FileSortOptions) {
         adapter.sortOptions = sortOptions
         updateViewSortMenuItems()
+        updateDesktopColumnHeaders()
     }
 
     private fun onViewSortPathSpecificChanged(pathSpecific: Boolean) {
@@ -1371,13 +2043,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateViewSortMenuItems() {
-        if (!this::menuBinding.isInitialized) {
-            return
-        }
+        val mb = menuBinding ?: return
         val dest = viewModel.destination
         val allowViewSort = dest == ExplorerDestination.DIRECTORY ||
             dest == ExplorerDestination.FAVORITES
-        menuBinding.viewSortItem.isVisible = allowViewSort && !viewModel.isSearchViewExpanded
+        mb.viewSortItem.isVisible = allowViewSort && !viewModel.isSearchViewExpanded
     }
 
     private fun navigateUp() {
@@ -1388,7 +2058,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             } else if (returnToPreviousDestinationIfSet()) {
                 return
             } else if (viewModel.activeTabCanReturnHome || Settings.START_ON_HOME.valueCompat) {
-                navigateToHome()
+                if (viewModel.syncHistoryBackIfMatches(ExplorerDestination.HOME, null)) {
+                    navigateToDestinationWithoutHistoryPush(ExplorerDestination.HOME)
+                } else {
+                    navigateToHome()
+                }
             }
         }
     }
@@ -1450,6 +2124,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.showOpenLocation = false
         adapter.showOpenInNewTab = isTabBarVisible
         adapter.replaceListAndIsSearching(files, viewModel.searchState.isSearching)
+        setChromeSubtitle(getSubtitle(files))
+        updateDesktopStatusLeft(files)
+        binding.emptyView.isVisible = files.isEmpty() && !binding.progress.isVisible
     }
 
     private fun updateShowHiddenFilesMenuItem() {
@@ -1565,21 +2242,31 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onSelectedFilesChanged(files: FileItemSet) {
         updateOverlayToolbar()
         adapter.replaceSelectedFiles(files)
+        updateDesktopToolbarActions()
+        updateDesktopStatusLeftFromCurrentView()
     }
 
     private fun updateOverlayToolbar() {
         val files = viewModel.selectedFiles
+        val pickOptions = viewModel.pickOptions
+        if (isDesktopSplitLayout) {
+            desktopSelectionBackCallback?.isEnabled = files.isNotEmpty()
+            val allFavorites = files.isNotEmpty() && pickOptions == null &&
+                FavoritesStore.areAllFavorites(requireContext(), files)
+            desktopChrome?.updateSelectionBar(files, pickOptions, allFavorites)
+            return
+        }
+        val activeOverlay = overlayActionMode ?: return
         if (files.isEmpty()) {
-            if (overlayActionMode.isActive) {
-                overlayActionMode.finish()
+            if (activeOverlay.isActive) {
+                activeOverlay.finish()
             }
             return
         }
-        val pickOptions = viewModel.pickOptions
         if (pickOptions != null) {
-            overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
-            overlayActionMode.setMenuResource(R.menu.file_list_pick)
-            val menu = overlayActionMode.menu
+            activeOverlay.title = getString(R.string.file_list_select_title_format, files.size)
+            activeOverlay.setMenuResource(R.menu.file_list_pick)
+            val menu = activeOverlay.menu
             val isOpen = when (pickOptions.mode) {
                 PickOptions.Mode.OPEN_FILE, PickOptions.Mode.OPEN_DIRECTORY -> true
                 PickOptions.Mode.CREATE_FILE -> false
@@ -1588,9 +2275,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             menu.findItem(R.id.action_create).isVisible = !isOpen
             menu.findItem(R.id.action_more_options).isVisible = pickOptions.allowMultiple
         } else {
-            overlayActionMode.title = getString(R.string.file_list_select_title_format, files.size)
-            overlayActionMode.setMenuResource(R.menu.file_list_select)
-            val menu = overlayActionMode.menu
+            activeOverlay.title = getString(R.string.file_list_select_title_format, files.size)
+            activeOverlay.setMenuResource(R.menu.file_list_select)
+            val menu = activeOverlay.menu
             val allFavorites = FavoritesStore.areAllFavorites(requireContext(), files)
             menu.findItem(R.id.action_favorite)?.apply {
                 setIcon(
@@ -1628,12 +2315,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 )
             menu.findItem(R.id.action_delete).isVisible = !isAnyFileReadOnly
         }
-        if (!overlayActionMode.isActive) {
-            binding.appBarLayout.setExpanded(true)
-            binding.appBarLayout.addOnOffsetChangedListener(
-                AppBarLayoutExpandHackListener(binding.recyclerView)
-            )
-            overlayActionMode.start(object : ToolbarActionMode.Callback {
+        if (!activeOverlay.isActive) {
+            binding.appBarLayout?.let { appBar ->
+                appBar.setExpanded(true)
+                appBar.addOnOffsetChangedListener(
+                    AppBarLayoutExpandHackListener(binding.recyclerView)
+                )
+            }
+            activeOverlay.start(object : ToolbarActionMode.Callback {
                 override fun onToolbarActionModeMenuItemClicked(
                     toolbarActionMode: ToolbarActionMode,
                     item: MenuItem
@@ -1899,7 +2588,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             (dest == ExplorerDestination.HOME && viewModel.searchState.isSearching)
         if (showingAdapter) {
             val remaining = adapter.removeItemsByPaths(paths)
-            binding.toolbar.subtitle = getSubtitle(remaining)
+            setChromeSubtitle(getSubtitle(remaining))
+            updateDesktopStatusLeft(remaining)
             binding.emptyView.isVisible = remaining.isEmpty() && !binding.progress.isVisible
         }
     }
@@ -1967,7 +2657,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         if (itemsForCurrentView.isNotEmpty()) {
             val nowList = adapter.insertItemsOptimistically(itemsForCurrentView)
-            binding.toolbar.subtitle = getSubtitle(nowList)
+            setChromeSubtitle(getSubtitle(nowList))
+            updateDesktopStatusLeft(nowList)
             binding.emptyView.isVisible = nowList.isEmpty() && !binding.progress.isVisible
         }
     }
@@ -2026,6 +2717,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onPasteStateChanged(pasteState: PasteState) {
         updateBottomToolbar()
+        updateDesktopToolbarActions()
     }
 
     private fun updateBottomToolbar() {
@@ -2060,13 +2752,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 }
                 PickOptions.Mode.OPEN_DIRECTORY -> {
+                    val isInDirectory = viewModel.destination == ExplorerDestination.DIRECTORY
                     val path = viewModel.currentPath
                     val navigationRoot = NavigationRootMapLiveData.valueCompat[path]
                     val name = navigationRoot?.getName(requireContext()) ?: path.name
-                    bottomActionMode.title =
+                    bottomActionMode.title = if (isInDirectory) {
                         getString(R.string.file_list_open_current_directory_format, name)
+                    } else {
+                        getString(R.string.pick_choose_folder_hint)
+                    }
                     binding.bottomCreateFileNameEdit.isVisible = false
-                    menu.findItem(R.id.action_open).isVisible = true
+                    menu.findItem(R.id.action_open).isVisible = isInDirectory
                     menu.findItem(R.id.action_create).isVisible = false
                 }
                 else -> {
@@ -2173,6 +2869,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun pasteFiles(targetDirectory: Path) {
         val pasteState = viewModel.pasteState
+        if (pasteState.files.isEmpty()) return
         val sourcePaths = makePathListForJob(pasteState.files)
         val isCopy = viewModel.pasteState.copy
         AppLogStore.logActivity(
@@ -2206,6 +2903,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun selectFiles(files: FileItemSet, selected: Boolean) {
         viewModel.selectFiles(files, selected)
+    }
+
+    override fun replaceSelectedFiles(files: FileItemSet) {
+        viewModel.replaceSelectedFiles(files)
     }
 
     override fun openFile(file: FileItem) {
@@ -2280,6 +2981,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun openInNewTab(file: FileItem) {
         if (!file.attributes.isDirectory) return
+        if (viewModel.tabsLiveData.value.orEmpty().size >= FileListViewModel.MAX_TABS) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+            return
+        }
+        resetTransientTabUiState()
         val opened = viewModel.openNewTab(
             destination = ExplorerDestination.DIRECTORY,
             path = file.path,
@@ -2595,6 +3301,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override val currentDestination: ExplorerDestination
         get() = viewModel.destination
 
+    override val isPickMode: Boolean
+        get() = viewModel.pickOptions != null
+
+    override fun toggleDesktopSidebar() {
+        viewModel.toggleDesktopSidebar()
+    }
+
     override fun navigateToRoot(path: Path) {
         collapseSearchView()
         viewModel.clearSelectedFiles()
@@ -2636,6 +3349,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun navigateToFavorites() {
+        if (viewModel.pickOptions != null) return
         collapseSearchView()
         viewModel.clearSelectedFiles()
         viewModel.setDestination(
@@ -2648,6 +3362,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     override fun navigateToTrash() {
+        if (viewModel.pickOptions != null) return
         collapseSearchView()
         viewModel.clearSelectedFiles()
         viewModel.setDestination(
@@ -2716,11 +3431,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onDestinationChanged(destination: ExplorerDestination) {
+        if (!viewModel.isNavigatingHistory) {
+            pendingHistoryFailureToast = false
+        }
+        isDesktopListLoadingEmpty = false
+        isDesktopListFailedEmpty = false
+        adapter.resetMouseClickTracking()
         applyDestinationUi()
         updateBackCallbackEnabled()
         updateViewSortMenuItems()
         updateBottomToolbar()
         syncCurrentTabTitle()
+        if (!viewModel.isSwitchingTab && !viewModel.isNavigatingHistory && viewModel.hasTrail) {
+            viewModel.recordCurrentInHistory(
+                title = computeTabTitle(destination, viewModel.currentPath),
+                scrollStateToSaveOnPrevious = layoutManager.onSaveInstanceState()
+            )
+        }
+        updateDesktopChromeHeaderAndColumns()
+        refreshDesktopVolumeSpace()
         when (destination) {
             ExplorerDestination.HOME -> {
                 homeController.refreshFolders()
@@ -2729,6 +3458,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 val (count, size) = TrashManager.getSummary(requireContext().applicationContext)
                 homeController.setTrashSummary(count, size)
                 loadRecents(showSpinner = false)
+                updateDesktopStatusLeftForVirtualDestination()
             }
             ExplorerDestination.RECENTS -> loadRecents(showSpinner = viewModel.cachedRecents.isEmpty())
             ExplorerDestination.FAVORITES -> loadFavorites(showSpinner = viewModel.cachedFavorites.isEmpty())
@@ -2750,39 +3480,41 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.trashBinding.trashContainer.isVisible = dest == ExplorerDestination.TRASH
         binding.swipeRefreshLayout.isVisible = showDirectoryLike || showVirtualList
         binding.breadcrumbLayout.isVisible = dest == ExplorerDestination.DIRECTORY
-        binding.speedDialView.isVisible =
-            dest == ExplorerDestination.DIRECTORY && viewModel.pickOptions == null
-        if (!binding.speedDialView.isVisible) {
-            binding.speedDialView.close()
+        binding.speedDialView?.let { speedDial ->
+            speedDial.isVisible =
+                dest == ExplorerDestination.DIRECTORY && viewModel.pickOptions == null
+            if (!speedDial.isVisible) {
+                speedDial.close()
+            }
         }
 
         if (dest == ExplorerDestination.HOME && !isHomeSearching) {
             binding.progress.isVisible = false
             binding.errorText.isVisible = false
             binding.emptyView.isVisible = false
-            binding.toolbar.setTitle(R.string.app_name)
-            binding.toolbar.subtitle = null
+            setChromeTitle(getString(R.string.app_name))
+            setChromeSubtitle(null)
         } else if (dest == ExplorerDestination.TRASH) {
             binding.progress.isVisible = false
             binding.errorText.isVisible = false
             binding.emptyView.isVisible = false
-            binding.toolbar.setTitle(R.string.trash_title)
+            setChromeTitle(getString(R.string.trash_title))
             val days = Settings.getTrashRetentionDaysValue()
             trashAdapter.retentionDays = days
             updateTrashBannerText(days)
             updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
         } else if (dest == ExplorerDestination.RECENTS) {
             binding.errorText.isVisible = false
-            binding.toolbar.setTitle(R.string.home_recents_title)
+            setChromeTitle(getString(R.string.home_recents_title))
             updateVirtualFileListView()
         } else if (dest == ExplorerDestination.FAVORITES) {
             binding.errorText.isVisible = false
-            binding.toolbar.setTitle(R.string.favorites_title)
+            setChromeTitle(getString(R.string.favorites_title))
             updateVirtualFileListView()
         } else {
             val pickOptions = viewModel.pickOptions
             if (pickOptions == null) {
-                binding.toolbar.setTitle(R.string.file_list_title)
+                setChromeTitle(getString(R.string.file_list_title))
             }
             binding.emptyView.setText(R.string.file_list_empty)
             if (isHomeSearching) {
@@ -2790,11 +3522,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         updateUndoPillMargins()
+        updateDesktopChromeHeaderAndColumns()
     }
 
     private fun updateUndoPillMargins() {
         val d = resources.displayMetrics.density
-        val fabVisible = binding.speedDialView.isVisible
+        if (isDesktopSplitLayout) {
+            binding.trashUndoPill.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+                bottomMargin = (12 * d).roundToInt()
+            }
+            return
+        }
+        val fabVisible = binding.speedDialView?.isVisible == true
         val extraBottom = if (fabVisible) (82 * d).roundToInt() else (16 * d).roundToInt()
         binding.trashUndoPill.updateLayoutParams<ViewGroup.MarginLayoutParams> {
             bottomMargin = lastBottomSystemInsetPx + extraBottom
@@ -2807,11 +3546,39 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.showOpenInNewTab = visible &&
             (viewModel.destination == ExplorerDestination.DIRECTORY ||
                 viewModel.destination == ExplorerDestination.FAVORITES)
+        if (isDesktopSplitLayout) {
+            binding.desktopContentCardLayout?.let { card ->
+                val targetTopMargin = if (visible) -card.strokeWidthPx else 0
+                val lp = card.layoutParams as? ViewGroup.MarginLayoutParams
+                if (lp != null && lp.topMargin != targetTopMargin) {
+                    lp.topMargin = targetTopMargin
+                    card.layoutParams = lp
+                }
+                if (!visible) {
+                    card.clearActiveTabCutout()
+                } else {
+                    syncDesktopActiveTabCutout()
+                }
+            }
+            binding.persistentDrawerLayout?.let { ViewCompat.requestApplyInsets(it) }
+        }
+    }
+
+    private fun resetTransientTabUiState() {
+        pathResolveJob?.cancel()
+        desktopChrome?.exitPathEditMode()
+        desktopPathEditBackCallback?.isEnabled = false
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        adapter.resetMouseClickTracking()
     }
 
     private fun openNewHomeTab() {
-        collapseSearchView()
-        viewModel.clearSelectedFiles()
+        if (viewModel.tabsLiveData.value.orEmpty().size >= FileListViewModel.MAX_TABS) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+            return
+        }
+        resetTransientTabUiState()
         val defaultPath = Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat
         val opened = viewModel.openNewTab(
             destination = ExplorerDestination.HOME,
@@ -2827,21 +3594,36 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onTabSelected(index: Int) {
         if (index == viewModel.activeTabIndex) return
-        collapseSearchView()
-        viewModel.clearSelectedFiles()
-        val restored = viewModel.switchTab(index, layoutManager.onSaveInstanceState())
-        if (restored != null && viewModel.destination == ExplorerDestination.DIRECTORY) {
-            layoutManager.onRestoreInstanceState(restored)
-        }
+        resetTransientTabUiState()
+        viewModel.switchTab(index, layoutManager.onSaveInstanceState())
     }
 
     private fun onTabClosed(index: Int) {
-        collapseSearchView()
-        viewModel.clearSelectedFiles()
-        val restored = viewModel.closeTab(index)
-        if (restored != null && viewModel.destination == ExplorerDestination.DIRECTORY) {
-            layoutManager.onRestoreInstanceState(restored)
+        val isClosingActive = index == viewModel.activeTabIndex
+        if (isClosingActive) {
+            resetTransientTabUiState()
         }
+        viewModel.closeTab(index)
+    }
+
+    private fun onTabDuplicated(index: Int) {
+        if (viewModel.tabsLiveData.value.orEmpty().size >= FileListViewModel.MAX_TABS) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+            return
+        }
+        resetTransientTabUiState()
+        val ok = viewModel.duplicateTab(index, layoutManager.onSaveInstanceState())
+        if (!ok) {
+            showToast(getString(R.string.tab_limit_reached, FileListViewModel.MAX_TABS))
+        }
+    }
+
+    private fun onCloseOtherTabs(keepIndex: Int) {
+        val switching = keepIndex != viewModel.activeTabIndex
+        if (switching) {
+            resetTransientTabUiState()
+        }
+        viewModel.closeOtherTabs(keepIndex, layoutManager.onSaveInstanceState())
     }
 
     private fun computeTabTitle(dest: ExplorerDestination, path: Path): String = when (dest) {
@@ -2867,7 +3649,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun returnToPreviousDestinationIfSet(): Boolean {
-        return when (viewModel.activeTabReturnDestination) {
+        val dest = viewModel.activeTabReturnDestination ?: return false
+        if (dest == ExplorerDestination.DIRECTORY) return false
+        if (viewModel.syncHistoryBackIfMatches(dest, null)) {
+            navigateToDestinationWithoutHistoryPush(dest)
+            return true
+        }
+        return when (dest) {
             ExplorerDestination.RECENTS -> {
                 navigateToRecents()
                 true
@@ -2884,7 +3672,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 navigateToHome()
                 true
             }
-            else -> false
+            ExplorerDestination.DIRECTORY -> false
         }
     }
 
@@ -2905,6 +3693,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun handleNavigationBack() {
+        if (desktopChrome?.isPathEditActive == true) {
+            desktopChrome?.exitPathEditMode()
+            desktopPathEditBackCallback?.isEnabled = false
+            return
+        }
         if (isSearchActive()) {
             if (isImeVisible()) {
                 // 1st Back: close soft keyboard only, keeping search bar & filtered results active.
@@ -2916,11 +3709,30 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             return
         }
         when (viewModel.destination) {
-            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH ->
-                navigateToHome()
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH -> {
+                if (viewModel.syncHistoryBackIfMatches(ExplorerDestination.HOME, null)) {
+                    navigateToDestinationWithoutHistoryPush(ExplorerDestination.HOME)
+                } else {
+                    navigateToHome()
+                }
+            }
             ExplorerDestination.DIRECTORY -> {
-                if (!viewModel.navigateUpSafely(respectEntryPoint = true)) {
-                    if (!returnToPreviousDestinationIfSet() && canReturnHomeFromDirectory()) {
+                val curTrail = viewModel.currentTrailData
+                val parentPath = if (curTrail != null && curTrail.currentIndex > 0) {
+                    curTrail.trail.getOrNull(curTrail.currentIndex - 1)
+                } else {
+                    null
+                }
+                if (parentPath != null && viewModel.canNavigateUpWithinTab) {
+                    if (viewModel.peekHistoryBackMatches(ExplorerDestination.DIRECTORY, parentPath)) {
+                        navigateHistoryBack()
+                    } else {
+                        viewModel.navigateUpSafely(respectEntryPoint = true)
+                    }
+                } else if (!returnToPreviousDestinationIfSet() && canReturnHomeFromDirectory()) {
+                    if (viewModel.syncHistoryBackIfMatches(ExplorerDestination.HOME, null)) {
+                        navigateToDestinationWithoutHistoryPush(ExplorerDestination.HOME)
+                    } else {
                         navigateToHome()
                     }
                 }
@@ -2930,10 +3742,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     fun handleTvKeyEvent(event: KeyEvent): Boolean {
+        if (!isAdded || view == null || !this::binding.isInitialized || !this::layoutManager.isInitialized) {
+            return false
+        }
         if (event.action != KeyEvent.ACTION_DOWN) return false
         return when (event.keyCode) {
             KeyEvent.KEYCODE_MENU -> {
-                if (overlayActionMode.isActive) {
+                if (isDesktopSplitLayout && viewModel.selectedFiles.isNotEmpty() && viewModel.pickOptions == null) {
+                    showDesktopSelectionMoreOptionsDialog()
+                } else if (overlayActionMode?.isActive == true ||
+                    (isDesktopSplitLayout && viewModel.selectedFiles.isNotEmpty())
+                ) {
                     showOverlayMoreOptionsDialog()
                 } else {
                     showMoreOptionsDialog()
@@ -2997,6 +3816,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         } else if (showSpinner && viewModel.destination == ExplorerDestination.RECENTS) {
             binding.progress.isVisible = viewModel.cachedRecents.isEmpty()
             binding.swipeRefreshLayout.isRefreshing = viewModel.cachedRecents.isNotEmpty()
+            if (binding.progress.isVisible) {
+                binding.emptyView.isVisible = false
+                updateDesktopNautilusPill()
+            }
         }
         recentsJob = viewLifecycleOwner.lifecycleScope.launch {
             val loaded = RecentFilesLoader.load(appCtx, RecentFilesLoader.MAX_RECENTS)
@@ -3030,6 +3853,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (showSpinner && viewModel.destination == ExplorerDestination.FAVORITES) {
             binding.progress.isVisible = viewModel.cachedFavorites.isEmpty()
             binding.swipeRefreshLayout.isRefreshing = viewModel.cachedFavorites.isNotEmpty()
+            if (binding.progress.isVisible) {
+                binding.emptyView.isVisible = false
+                updateDesktopNautilusPill()
+            }
         }
         favoritesJob = viewLifecycleOwner.lifecycleScope.launch {
             val trashed = TrashManager.getTrashedOriginalPaths(appCtx)
@@ -3070,12 +3897,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.showOpenLocation = true
         adapter.showOpenInNewTab = dest == ExplorerDestination.FAVORITES && isTabBarVisible
         adapter.replaceListAndIsSearching(filtered, false)
-        binding.toolbar.subtitle = getSubtitle(filtered)
+        setChromeSubtitle(getSubtitle(filtered))
+        updateDesktopStatusLeft(filtered)
         binding.emptyView.setText(
             if (dest == ExplorerDestination.RECENTS) R.string.home_recents_empty
             else R.string.favorites_empty
         )
         binding.emptyView.isVisible = filtered.isEmpty() && !binding.progress.isVisible
+        val pendingScroll = viewModel.pendingHistoryScrollState
+        if (pendingScroll != null && !binding.progress.isVisible) {
+            viewModel.pendingHistoryScrollState = null
+            layoutManager.onRestoreInstanceState(pendingScroll)
+        }
     }
 
     private fun refreshTrash() {
@@ -3114,13 +3947,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.trashBinding.trashEmptyView.isVisible = filtered.isEmpty()
         binding.trashBinding.trashRecyclerView.isVisible = filtered.isNotEmpty()
         if (viewModel.destination == ExplorerDestination.TRASH) {
-            binding.toolbar.subtitle = if (visibleAll.isEmpty()) {
+            val summaryList = if (query.isNotEmpty()) filtered else visibleAll
+            val sub = if (summaryList.isEmpty()) {
                 getString(R.string.empty)
             } else {
-                val totalSize = visibleAll.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                val totalSize = summaryList.sumOf { it.sizeBytes.coerceAtLeast(0L) }
                 val sizeStr = totalSize.asFileSize().formatHumanReadable(requireContext())
-                getQuantityString(R.plurals.home_trash_subtitle_format, visibleAll.size, visibleAll.size, sizeStr)
+                getQuantityString(R.plurals.home_trash_subtitle_format, summaryList.size, summaryList.size, sizeStr)
             }
+            setChromeSubtitle(sub)
+            updateDesktopNautilusPill(trashSummaryText = if (summaryList.isEmpty()) "" else sub)
         }
     }
 
@@ -3225,18 +4061,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     iconRes = R.drawable.directory_icon_white_24dp,
                     onClick = { showNavigateToPathDialog() }
                 )
-                action(
-                    titleRes = R.string.storage_analyzer_title,
-                    iconRes = R.drawable.ic_storage_donut_white_24dp,
-                    onClick = {
-                        startActivitySafe(StorageAnalyzerActivity.createIntent(requireContext()))
-                    }
-                )
-                action(
-                    titleRes = R.string.extra_features_title,
-                    iconRes = R.drawable.ic_extras_white_24dp,
-                    onClick = { startActivitySafe(ExtraFeaturesActivity::class.createIntent()) }
-                )
+                if (viewModel.pickOptions == null) {
+                    action(
+                        titleRes = R.string.extra_features_title,
+                        iconRes = R.drawable.ic_extras_white_24dp,
+                        onClick = { startActivitySafe(ExtraFeaturesActivity::class.createIntent()) }
+                    )
+                }
                 action(
                     titleRes = R.string.navigation_settings,
                     iconRes = R.drawable.settings_icon_white_24dp,
@@ -3254,7 +4085,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
             .title(titleRes)
-            .subtitle(binding.toolbar.subtitle)
+            .subtitle(lastSubtitleText)
             .group {
                 action(
                     titleRes = R.string.refresh,
@@ -3276,7 +4107,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val hasItems = !TrashManager.entriesLiveData.value.isNullOrEmpty()
         com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
             .title(R.string.trash_title)
-            .subtitle(binding.toolbar.subtitle)
+            .subtitle(lastSubtitleText)
             .group {
                 action(
                     titleRes = R.string.refresh,
@@ -3462,6 +4293,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             "com.masticshell.android.files.intent.action.VIEW_DOWNLOADS"
 
         private const val IMAGE_VIEWER_ACTIVITY_PATH_LIST_SIZE_MAX = 1000
+
+        private const val VOLUME_SPACE_CACHE_TTL_MS = 20_000L
+        private const val CTX_OPEN = 1
+        private const val CTX_OPEN_WITH = 2
+        private const val CTX_NEW_TAB = 3
+        private const val CTX_OPEN_LOCATION = 4
+        private const val CTX_CUT = 5
+        private const val CTX_COPY = 6
+        private const val CTX_RENAME = 7
+        private const val CTX_FAVORITE = 8
+        private const val CTX_EXTRACT = 9
+        private const val CTX_ARCHIVE = 10
+        private const val CTX_SHARE = 11
+        private const val CTX_COPY_PATH = 12
+        private const val CTX_BOOKMARK = 13
+        private const val CTX_DELETE = 14
+        private const val CTX_PROPERTIES = 15
+        private const val CTX_PICK_CONFIRM = 16
+        private const val CTX_EMPTY_NEW_FOLDER = 20
+        private const val CTX_EMPTY_NEW_FILE = 21
+        private const val CTX_EMPTY_PASTE = 22
+        private const val CTX_EMPTY_REFRESH = 23
+        private const val CTX_EMPTY_SELECT_ALL = 24
     }
 
     private class RequestAllFilesAccessContract : ActivityResultContract<Unit, Boolean>() {
@@ -3487,6 +4341,1144 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 PackageManager.PERMISSION_GRANTED
     }
 
+    // region Desktop Nautilus MD3 Chrome, History, Path Edit, Status Bar, Context Menu & Drag-and-Drop
+
+    private fun setChromeTitle(title: CharSequence?) {
+        lastTitleText = title
+        binding.toolbar?.title = title
+    }
+
+    private fun setChromeSubtitle(subtitle: CharSequence?) {
+        lastSubtitleText = subtitle
+        binding.toolbar?.subtitle = subtitle
+    }
+
+    private fun computeEstimatedDesktopPaneWidthDp(sidebarOpen: Boolean): Int {
+        if (lastMeasuredDesktopPaneWidthDp > 0 && lastMeasuredSidebarOpen == sidebarOpen) {
+            return lastMeasuredDesktopPaneWidthDp
+        }
+        val totalDp = resources.configuration.screenWidthDp
+        val sidebarDp = if (sidebarOpen) getDimensionDp(R.dimen.desktop_sidebar_width).roundToInt() else 0
+        return (totalDp - sidebarDp).coerceAtLeast(320)
+    }
+
+    private fun applyDesktopRightPaneLeadingMargin(offset: Float) {
+        val rightPane = binding.desktopRightPane ?: return
+        val drawer = binding.persistentDrawerLayout ?: return
+        val lp = rightPane.layoutParams as? PersistentDrawerLayout.LayoutParams ?: return
+        val d = drawer.resources.displayMetrics.density
+        val floatingMarginPx = (8f * d).roundToInt()
+        val leadingMargin = ((1f - offset.coerceIn(0f, 1f)) * (desktopLeadingBarPx + floatingMarginPx))
+            .roundToInt()
+        val isRtl = ViewCompat.getLayoutDirection(drawer) == ViewCompat.LAYOUT_DIRECTION_RTL
+        if (isRtl) {
+            lp.rightMargin = leadingMargin
+        } else {
+            lp.leftMargin = leadingMargin
+        }
+    }
+
+    private fun syncDesktopActiveTabCutout() {
+        if (!isDesktopSplitLayout || !isAdded) return
+        val dec = chromeTabStripDecoration ?: return
+        if (!binding.tabBarContainer.isVisible) {
+            binding.desktopContentCardLayout?.clearActiveTabCutout()
+            return
+        }
+        dec.syncCutout(binding.tabBarRecyclerView)
+    }
+
+    private fun flushDesktopMetrics(widthDp: Int, isOpen: Boolean) {
+        if (!isAdded || view == null || desktopChrome == null) return
+        val colVis = DesktopInteractionLogic.computeColumnVisibility(widthDp)
+        adapter.desktopColumns = colVis
+        updateDesktopColumnHeaders()
+        homeController.setCollectionsVisible(!isOpen)
+        homeController.updateDesktopMetrics(widthDp)
+        updateSpanCount(targetSidebarOpen = isOpen)
+        updateDesktopToolbarActions()
+        updateNautilusPillCoexistence()
+        syncDesktopActiveTabCutout()
+    }
+
+    private fun setupDesktopWindowInsetsAndMetrics() {
+        val drawer = binding.persistentDrawerLayout ?: return
+        val rightPane = binding.desktopRightPane ?: return
+
+        // Enable unified edge-to-edge strictly on w720dp desktop split layout (keeps <720dp legacy insets untouched).
+        val window = requireActivity().window
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            window.statusBarColor = Color.TRANSPARENT
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = Color.TRANSPARENT
+            }
+        }
+        val softInputStateMask =
+            window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(
+            softInputStateMask or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        )
+
+        drawer.isTouchSwipeEnabled = true
+        drawer.onBeforeContentMeasure = { offset ->
+            applyDesktopRightPaneLeadingMargin(offset)
+        }
+        drawer.onDrawerOpenStateSettled = { isOpen ->
+            if (isAdded && view != null && desktopChrome != null) {
+                pendingDesktopMetricsRunnable?.let { rightPane.removeCallbacks(it) }
+                pendingDesktopMetricsRunnable = null
+                pendingDesktopMetricsAfterSettle = false
+                viewModel.setDesktopSidebarOpen(isOpen)
+                desktopChrome?.setSidebarOpen(isOpen)
+                val widthDp = rightPane.width
+                    .takeIf { it > 0 }
+                    ?.let { (it / rightPane.resources.displayMetrics.density).roundToInt() }
+                    ?: computeEstimatedDesktopPaneWidthDp(isOpen)
+                lastMeasuredDesktopPaneWidthDp = widthDp
+                lastMeasuredSidebarOpen = isOpen
+                flushDesktopMetrics(widthDp, isOpen)
+            }
+        }
+
+        val d = resources.displayMetrics.density
+        val baseSidebarWidthPx = resources.getDimensionPixelSize(R.dimen.desktop_sidebar_width)
+        val floatingMarginPx = (8f * d).roundToInt()
+
+        ViewCompat.setOnApplyWindowInsetsListener(drawer) { _, insets ->
+            if (!isAdded || view == null) return@setOnApplyWindowInsetsListener insets
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val isRtl = ViewCompat.getLayoutDirection(drawer) == ViewCompat.LAYOUT_DIRECTION_RTL
+            val leadingBar = if (isRtl) bars.right else bars.left
+            val trailingBar = if (isRtl) bars.left else bars.right
+
+            desktopLeadingBarPx = leadingBar
+            desktopTrailingBarPx = trailingBar
+            desktopTopBarPx = bars.top
+            desktopBottomInsetPx = maxOf(bars.bottom, ime.bottom)
+            drawer.edgeOpenInsetPx = leadingBar
+
+            binding.navigationFragment?.let { navView ->
+                val targetSidebarW = baseSidebarWidthPx + leadingBar
+                if (navView.layoutParams != null && navView.layoutParams.width != targetSidebarW) {
+                    navView.updateLayoutParams { width = targetSidebarW }
+                }
+            }
+
+            val imeVisible = ime.bottom > 0
+            val viewportH = drawer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            val nextCompactIme = imeVisible && ((viewportH - bars.top - ime.bottom) / d) < 240f
+            val compactChanged = nextCompactIme != isChromeCompactForIme
+            isChromeCompactForIme = nextCompactIme
+
+            val targetTopMargin = bars.top + if (binding.tabBarContainer.isVisible) 0 else floatingMarginPx
+            val targetBottomMargin = maxOf(bars.bottom, ime.bottom) +
+                if (isChromeCompactForIme) 0 else floatingMarginPx
+            val targetTrailingMargin = trailingBar + floatingMarginPx
+
+            val lp = rightPane.layoutParams as? PersistentDrawerLayout.LayoutParams
+            if (lp != null) {
+                var staticChanged = false
+                if (lp.topMargin != targetTopMargin) {
+                    lp.topMargin = targetTopMargin
+                    staticChanged = true
+                }
+                if (lp.bottomMargin != targetBottomMargin) {
+                    lp.bottomMargin = targetBottomMargin
+                    staticChanged = true
+                }
+                if (isRtl) {
+                    if (lp.leftMargin != targetTrailingMargin) {
+                        lp.leftMargin = targetTrailingMargin
+                        staticChanged = true
+                    }
+                } else {
+                    if (lp.rightMargin != targetTrailingMargin) {
+                        lp.rightMargin = targetTrailingMargin
+                        staticChanged = true
+                    }
+                }
+                val prevLeading = if (isRtl) lp.rightMargin else lp.leftMargin
+                applyDesktopRightPaneLeadingMargin(drawer.startDrawerOffset)
+                val newLeading = if (isRtl) lp.rightMargin else lp.leftMargin
+                if (staticChanged || prevLeading != newLeading) {
+                    rightPane.requestLayout()
+                }
+            }
+
+            if (compactChanged) {
+                rightPane.post {
+                    if (isAdded && desktopChrome != null) {
+                        updateDesktopChromeHeaderAndColumns()
+                        updateDesktopNautilusPill()
+                    }
+                }
+            }
+
+            homeController.setBottomPadding((20 * d).roundToInt())
+            binding.trashBinding.trashRecyclerView.updatePaddingRelative(
+                bottom = (56 * d).roundToInt()
+            )
+            lastBottomSystemInsetPx = 0
+            updateUndoPillMargins()
+            // Dispatch original insets cleanly to NavigationFragment (left sidebar)
+            binding.navigationFragment?.let { navView ->
+                ViewCompat.dispatchApplyWindowInsets(navView, insets)
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(drawer)
+
+        rightPane.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            if (!isAdded || view == null) return@addOnLayoutChangeListener
+            if (drawer.isDraggingOrSettling) {
+                pendingDesktopMetricsAfterSettle = true
+                return@addOnLayoutChangeListener
+            }
+            val widthPx = v.width
+            if (widthPx <= 0) return@addOnLayoutChangeListener
+            val widthDp = (widthPx / v.resources.displayMetrics.density).roundToInt()
+            val curOpen = viewModel.isDesktopSidebarOpen
+            if (widthDp == lastMeasuredDesktopPaneWidthDp && curOpen == lastMeasuredSidebarOpen && !pendingDesktopMetricsAfterSettle) {
+                return@addOnLayoutChangeListener
+            }
+            pendingDesktopMetricsAfterSettle = false
+            lastMeasuredDesktopPaneWidthDp = widthDp
+            lastMeasuredSidebarOpen = curOpen
+            pendingDesktopMetricsRunnable?.let { v.removeCallbacks(it) }
+            val runnable = Runnable {
+                pendingDesktopMetricsRunnable = null
+                flushDesktopMetrics(widthDp, viewModel.isDesktopSidebarOpen)
+            }
+            pendingDesktopMetricsRunnable = runnable
+            v.post(runnable)
+        }
+    }
+
+    private fun setupDesktopEmptySpacePointerHandlers() {
+        val rv = binding.recyclerView
+        rv.setOnGenericMotionListener { view, event ->
+            val child = rv.findChildViewUnder(event.x, event.y)
+            if (child != null) return@setOnGenericMotionListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if (event.actionButton == MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY
+                    ) {
+                        showDesktopEmptyAreaContextMenu(event.rawX, event.rawY)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                MotionEvent.ACTION_BUTTON_RELEASE -> {
+                    event.actionButton == MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY
+                }
+                else -> false
+            }
+        }
+        rv.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP &&
+                DesktopInteractionLogic.isDesktopPointer(event.getToolType(0), event.source) &&
+                rv.findChildViewUnder(event.x, event.y) == null &&
+                viewModel.selectedFiles.isNotEmpty()
+            ) {
+                viewModel.clearSelectedFiles()
+            }
+            false
+        }
+        binding.emptyView.setOnGenericMotionListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if (event.actionButton == MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY
+                    ) {
+                        showDesktopEmptyAreaContextMenu(event.rawX, event.rawY)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                MotionEvent.ACTION_BUTTON_RELEASE -> {
+                    event.actionButton == MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == MotionEvent.BUTTON_STYLUS_PRIMARY
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun createDesktopChromeListener(): DesktopChromeController.Listener =
+        object : DesktopChromeController.Listener {
+            override fun onOpenSidebarClicked() {
+                viewModel.setDesktopSidebarOpen(true)
+            }
+
+            override fun onHistoryBackClicked() {
+                navigateHistoryBack()
+            }
+
+            override fun onHistoryForwardClicked() {
+                navigateHistoryForward()
+            }
+
+            override fun onSubmitPathInput(rawPath: String) {
+                submitDesktopPathInput(rawPath)
+            }
+
+            override fun onPathEditStateChanged(editing: Boolean) {
+                if (editing) {
+                    openDesktopPathEditor()
+                } else {
+                    pathResolveJob?.cancel()
+                    desktopPathEditBackCallback?.isEnabled = false
+                    if (desktopChrome?.isPathEditActive == true) {
+                        desktopChrome?.exitPathEditMode()
+                    }
+                }
+            }
+
+            override fun onCreateDirectoryClicked() {
+                showCreateDirectoryDialog()
+            }
+
+            override fun onCreateFileClicked() {
+                showCreateFileDialog()
+            }
+
+            override fun onPasteClicked() {
+                if (viewModel.destination == ExplorerDestination.DIRECTORY &&
+                    viewModel.hasTrail &&
+                    !viewModel.currentPath.fileSystem.isReadOnly &&
+                    viewModel.pasteState.files.isNotEmpty()
+                ) {
+                    pasteFiles(viewModel.currentPath)
+                }
+            }
+
+            override fun onClearPasteStateClicked() {
+                viewModel.clearPasteState()
+            }
+
+            override fun onTransfersClicked() {
+                FileJobsDialog.show(requireContext(), viewLifecycleOwner)
+            }
+
+            override fun onSearchButtonClicked() {
+                openDesktopSearch("")
+            }
+
+            override fun onSearchQueryChanged(query: String) {
+                viewModel.isSearchViewExpanded = true
+                handleSearchQueryChanged(query)
+                updateBackCallbackEnabled()
+            }
+
+            override fun onSearchSubmitted(query: String) {
+                submitSearchQuery(query)
+            }
+
+            override fun onSearchClosed() {
+                debouncedSearchRunnable.cancel()
+                viewModel.isSearchViewExpanded = false
+                viewModel.searchViewQuery = ""
+                stopSearchAndRestoreImmediately()
+                updateOverlayToolbar()
+                updateDesktopNautilusPill()
+                updateBackCallbackEnabled()
+            }
+
+            override fun onToggleViewTypeClicked() {
+                val next = if (viewModel.viewType == FileViewType.LIST) {
+                    FileViewType.GRID
+                } else {
+                    FileViewType.LIST
+                }
+                viewModel.viewType = next
+            }
+
+            override fun onSortButtonClicked() {
+                showViewSortDialog()
+            }
+
+            override fun onMoreButtonClicked() {
+                if (viewModel.selectedFiles.isNotEmpty() && viewModel.pickOptions == null) {
+                    showDesktopSelectionMoreOptionsDialog()
+                } else {
+                    showMoreOptionsDialog()
+                }
+            }
+
+            override fun onColumnHeaderClicked(by: FileSortOptions.By) {
+                val dest = viewModel.destination
+                val sortable = (dest == ExplorerDestination.DIRECTORY && !viewModel.searchState.isSearching) ||
+                    dest == ExplorerDestination.FAVORITES
+                if (!sortable) return
+                val cur = viewModel.sortOptions
+                if (cur.by == by) {
+                    viewModel.setSortOrder(
+                        if (cur.order == FileSortOptions.Order.ASCENDING) {
+                            FileSortOptions.Order.DESCENDING
+                        } else {
+                            FileSortOptions.Order.ASCENDING
+                        }
+                    )
+                } else {
+                    viewModel.setSortBy(by)
+                }
+            }
+
+            override fun onSelectionCloseClicked() {
+                viewModel.clearSelectedFiles()
+            }
+
+            override fun onSelectionPickConfirmClicked() {
+                val pick = viewModel.pickOptions ?: return
+                val selected = viewModel.selectedFiles
+                if (selected.isEmpty()) return
+                if (pick.mode == PickOptions.Mode.CREATE_FILE) {
+                    selected.singleOrNull()?.let { confirmReplaceFile(it) }
+                } else {
+                    pickFiles(selected)
+                }
+            }
+
+            override fun onSelectionFavoriteClicked() {
+                toggleFavoritesForSelection(viewModel.selectedFiles)
+            }
+
+            override fun onSelectionCutClicked() {
+                cutFiles(viewModel.selectedFiles)
+            }
+
+            override fun onSelectionCopyOrExtractClicked() {
+                copyFiles(viewModel.selectedFiles)
+            }
+
+            override fun onSelectionRenameClicked() {
+                viewModel.selectedFiles.singleOrNull()?.let { showRenameFileDialog(it) }
+            }
+
+            override fun onSelectionDeleteClicked() {
+                confirmDeleteFiles(viewModel.selectedFiles)
+            }
+
+            override fun onSelectionSelectAllClicked() {
+                selectAllFiles()
+            }
+
+            override fun onSelectionMoreClicked() {
+                showOverlayMoreOptionsDialog()
+            }
+        }
+
+    private fun updateDesktopChromeHeaderAndColumns() {
+        val dc = desktopChrome ?: return
+        val dest = viewModel.destination
+        val virtualTitle = when (dest) {
+            ExplorerDestination.HOME -> getString(R.string.home_title)
+            ExplorerDestination.RECENTS -> getString(R.string.home_recents_title)
+            ExplorerDestination.FAVORITES -> getString(R.string.favorites_title)
+            ExplorerDestination.TRASH -> getString(R.string.trash_title)
+            ExplorerDestination.DIRECTORY -> null
+        }
+        dc.updateDestinationHeader(
+            destination = dest,
+            virtualTitle = virtualTitle,
+            pickOptions = viewModel.pickOptions,
+            viewType = viewModel.viewType
+        )
+        if (isChromeCompactForIme) {
+            dc.binding.desktopPickBanner.isVisible = false
+        }
+        dc.updateHistoryButtons(viewModel.canGoBackInHistory, viewModel.canGoForwardInHistory)
+        updateDesktopToolbarActions()
+        updateDesktopColumnHeaders()
+    }
+
+    private fun updateDesktopToolbarActions() {
+        val dc = desktopChrome ?: return
+        val dest = viewModel.destination
+        val isPick = viewModel.pickOptions != null
+        val isCurrentDirReadOnly = viewModel.hasTrail && viewModel.currentPath.fileSystem.isReadOnly
+        val selected = viewModel.selectedFiles
+        val anySelectedReadOnly = selected.any { it.path.fileSystem.isReadOnly }
+        val allSelectedArchivePaths = selected.isNotEmpty() && selected.all { it.path.isArchivePath }
+        val hasPasteFiles = viewModel.pasteState.files.isNotEmpty()
+        val actionState = DesktopInteractionLogic.computeToolbarActionState(
+            destination = dest,
+            isPickMode = isPick,
+            isCurrentDirReadOnly = isCurrentDirReadOnly,
+            selectedCount = selected.size,
+            anySelectedReadOnly = anySelectedReadOnly,
+            allSelectedArchivePaths = allSelectedArchivePaths,
+            hasPasteFiles = hasPasteFiles
+        )
+        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
+        val showFull = DesktopInteractionLogic.computeToolbarActionVisibility(
+            paneWidthDp = paneWidthDp,
+            isSidebarOpen = viewModel.isDesktopSidebarOpen,
+            hasActiveTransfers = dc.hasActiveTransfers
+        )
+        dc.updateToolbarActions(actionState, showFull, hasPasteFiles)
+    }
+
+    private fun updateNautilusPillCoexistence() {
+        if (!isDesktopSplitLayout || !this::trashUndoPillController.isInitialized) return
+        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
+        desktopChrome?.setNautilusPillSuppressedForUndo(
+            trashUndoPillController.isShowing && paneWidthDp < 560
+        )
+    }
+
+    private fun updateDesktopColumnHeaders() {
+        val dc = desktopChrome ?: return
+        val dest = viewModel.destination
+        val isHomeSearching = dest == ExplorerDestination.HOME && viewModel.searchState.isSearching
+        val showColumns = !isChromeCompactForIme &&
+            viewModel.viewType == FileViewType.LIST &&
+            (dest == ExplorerDestination.DIRECTORY ||
+                dest == ExplorerDestination.RECENTS ||
+                dest == ExplorerDestination.FAVORITES ||
+                isHomeSearching)
+        val sortable = (dest == ExplorerDestination.DIRECTORY && !viewModel.searchState.isSearching) ||
+            dest == ExplorerDestination.FAVORITES
+        val widthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
+        val colVis = DesktopInteractionLogic.computeColumnVisibility(widthDp)
+        adapter.desktopColumns = colVis
+        dc.updateColumnHeaders(
+            visible = showColumns,
+            sortOptions = viewModel.sortOptions,
+            visibility = colVis,
+            sortable = sortable
+        )
+    }
+
+    private fun openDesktopSearch(initialQuery: String) {
+        val dc = desktopChrome ?: return
+        if (viewModel.selectedFiles.isNotEmpty()) {
+            viewModel.clearSelectedFiles()
+        }
+        viewModel.isSearchViewExpanded = true
+        dc.openSearch(initialQuery)
+        updateOverlayToolbar()
+        updateBackCallbackEnabled()
+    }
+
+    private fun openDesktopPathEditor() {
+        val dc = desktopChrome ?: return
+        if (viewModel.selectedFiles.isNotEmpty()) {
+            viewModel.clearSelectedFiles()
+        }
+        val initial = if (viewModel.destination == ExplorerDestination.DIRECTORY && viewModel.hasTrail) {
+            viewModel.currentPath.toUserFriendlyString()
+        } else {
+            Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat.toUserFriendlyString()
+        }
+        dc.enterPathEditMode(initial)
+        desktopPathEditBackCallback?.isEnabled = true
+    }
+
+    private fun submitDesktopPathInput(rawInput: String) {
+        val dc = desktopChrome ?: return
+        val internalRoot = Environment.getExternalStorageDirectory().absolutePath
+        val curDir = if (viewModel.destination == ExplorerDestination.DIRECTORY && viewModel.hasTrail) {
+            viewModel.currentPath.toUserFriendlyString()
+        } else {
+            null
+        }
+        val resolved = DesktopInteractionLogic.resolvePathInput(
+            rawInput = rawInput,
+            currentDirPath = curDir,
+            isDirectoryDestination = viewModel.destination == ExplorerDestination.DIRECTORY,
+            internalStorageRoot = internalRoot
+        )
+        if (resolved == null) {
+            dc.exitPathEditMode()
+            return
+        }
+        pathResolveJob?.cancel()
+        val submittedTabId = viewModel.activeTabId
+        dc.isValidatingPath = true
+        pathResolveJob = viewLifecycleOwner.lifecycleScope.launch {
+            val targetPath = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(2500L) {
+                    runCatching {
+                        if (resolved.contains("://")) {
+                            Paths.get(java.net.URI.create(resolved))
+                        } else {
+                            Paths.get(resolved)
+                        }
+                    }.getOrNull()
+                }
+            }
+            if (!isActive || !isAdded || desktopChrome == null || viewModel.activeTabId != submittedTabId) {
+                return@launch
+            }
+            if (targetPath == null) {
+                dc.isValidatingPath = false
+                showToast(R.string.desktop_path_not_found)
+                return@launch
+            }
+            if (targetPath.isLinuxPath) {
+                val probe = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val file = File(targetPath.toString())
+                        when {
+                            file.isDirectory -> 1
+                            file.isFile -> 2
+                            else -> 0
+                        }
+                    }.getOrDefault(0)
+                }
+                if (!isActive || !isAdded || desktopChrome == null || viewModel.activeTabId != submittedTabId) {
+                    return@launch
+                }
+                when (probe) {
+                    0 -> {
+                        dc.isValidatingPath = false
+                        showToast(R.string.desktop_path_not_found)
+                        return@launch
+                    }
+                    2 -> {
+                        dc.exitPathEditMode()
+                        val ext = targetPath.toString().substringAfterLast('.', "").lowercase()
+                        if (ext in setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "jar", "apk")) {
+                            navigateToRoot(targetPath.createArchiveRootPath())
+                        } else {
+                            val parent = targetPath.parent
+                            if (parent != null) {
+                                if (viewModel.destination == ExplorerDestination.DIRECTORY &&
+                                    !viewModel.searchState.isSearching &&
+                                    viewModel.currentPath == parent
+                                ) {
+                                    val pos = adapter.findFilePosition(targetPath)
+                                    if (pos >= 0) {
+                                        val offset = (binding.recyclerView.height / 3).coerceAtLeast(0)
+                                        layoutManager.scrollToPositionWithOffset(pos, offset)
+                                        binding.recyclerView.post {
+                                            if (isAdded) adapter.triggerHighlight(targetPath)
+                                        }
+                                    } else {
+                                        pendingHighlightPath = targetPath
+                                        viewModel.reload()
+                                    }
+                                } else {
+                                    pendingHighlightPath = targetPath
+                                    navigateToRoot(parent)
+                                }
+                            } else {
+                                showToast(R.string.desktop_path_not_found)
+                            }
+                        }
+                        return@launch
+                    }
+                }
+            }
+            dc.exitPathEditMode()
+            navigateToRoot(targetPath)
+        }
+    }
+
+    private fun navigateToDestinationWithoutHistoryPush(dest: ExplorerDestination) {
+        collapseSearchView()
+        viewModel.clearSelectedFiles()
+        viewModel.setDestinationSilentlyFromHistory(dest)
+        syncCurrentTabTitle()
+    }
+
+    private fun navigateHistoryBack() {
+        if (!viewModel.canGoBackInHistory) return
+        resetTransientTabUiState()
+        val peekDest = viewModel.peekHistoryBackDestination()
+        pendingHistoryFailureToast = peekDest == ExplorerDestination.DIRECTORY
+        val target = viewModel.navigateHistoryBack(layoutManager.onSaveInstanceState())
+        if (target == null || target.destination != ExplorerDestination.DIRECTORY) {
+            pendingHistoryFailureToast = false
+        }
+        if (target == null) return
+        updateDesktopChromeHeaderAndColumns()
+        refreshDesktopVolumeSpace()
+    }
+
+    private fun navigateHistoryForward() {
+        if (!viewModel.canGoForwardInHistory) return
+        resetTransientTabUiState()
+        val peekDest = viewModel.peekHistoryForwardDestination()
+        pendingHistoryFailureToast = peekDest == ExplorerDestination.DIRECTORY
+        val target = viewModel.navigateHistoryForward(layoutManager.onSaveInstanceState())
+        if (target == null || target.destination != ExplorerDestination.DIRECTORY) {
+            pendingHistoryFailureToast = false
+        }
+        if (target == null) return
+        updateDesktopChromeHeaderAndColumns()
+        refreshDesktopVolumeSpace()
+    }
+
+    private fun updateDesktopStatusLeftFromCurrentView() {
+        if (desktopChrome == null) return
+        when (viewModel.destination) {
+            ExplorerDestination.HOME -> {
+                if (viewModel.searchState.isSearching) {
+                    updateDesktopStatusLeft(adapter.list)
+                } else {
+                    updateDesktopStatusLeftForVirtualDestination()
+                }
+            }
+            ExplorerDestination.TRASH -> {
+                updateTrashListUi(TrashManager.entriesLiveData.value.orEmpty())
+            }
+            else -> updateDesktopStatusLeft(adapter.list)
+        }
+    }
+
+    private fun updateDesktopStatusLeftForVirtualDestination() {
+        if (desktopChrome == null) return
+        isDesktopListLoadingEmpty = false
+        isDesktopListFailedEmpty = false
+        updateDesktopNautilusPill()
+    }
+
+    private fun updateDesktopStatusLeft(visibleFiles: List<FileItem>) {
+        if (desktopChrome == null) return
+        lastDesktopVisibleFileCount = visibleFiles.size
+        updateDesktopNautilusPill()
+    }
+
+    private fun updateDesktopNautilusPill(trashSummaryText: String? = null) {
+        val dc = desktopChrome ?: return
+        val dest = viewModel.destination
+        val isSearching = viewModel.searchState.isSearching
+
+        val hideForEmptyState = when {
+            dest == ExplorerDestination.DIRECTORY || (dest == ExplorerDestination.HOME && isSearching) ->
+                isDesktopListLoadingEmpty || isDesktopListFailedEmpty
+            dest == ExplorerDestination.RECENTS || dest == ExplorerDestination.FAVORITES ->
+                binding.progress.isVisible && lastDesktopVisibleFileCount == 0
+            else -> false
+        }
+        if (isChromeCompactForIme ||
+            (dest == ExplorerDestination.HOME && !isSearching) ||
+            hideForEmptyState
+        ) {
+            dc.updateNautilusPill(visible = false, text = "", isSelectionMode = false)
+            return
+        }
+
+        if (dest == ExplorerDestination.TRASH) {
+            val summary = trashSummaryText ?: run {
+                val visibleAll = TrashManager.entriesLiveData.value.orEmpty().let { all ->
+                    if (optimisticallyHiddenTrashIds.isNotEmpty()) {
+                        all.filterNot { it.id in optimisticallyHiddenTrashIds }
+                    } else {
+                        all
+                    }
+                }
+                if (visibleAll.isEmpty()) "" else {
+                    val totalSize = visibleAll.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+                    val sizeStr = totalSize.asFileSize().formatHumanReadable(requireContext())
+                    getQuantityString(R.plurals.home_trash_subtitle_format, visibleAll.size, visibleAll.size, sizeStr)
+                }
+            }
+            dc.updateNautilusPill(visible = summary.isNotEmpty(), text = summary, isSelectionMode = false)
+            return
+        }
+
+        val selected = viewModel.selectedFiles
+        if (selected.isNotEmpty()) {
+            val regularBytes = DesktopInteractionLogic.computeSelectedRegularFileBytes(
+                selected.map { it.attributes.size() to it.attributes.isDirectory }
+            )
+            val selText = if (regularBytes != null) {
+                "${getString(R.string.desktop_status_selected_only, selected.size)} · ${regularBytes.asFileSize().formatHumanReadable(requireContext())}"
+            } else {
+                getString(R.string.desktop_status_selected_only, selected.size)
+            }
+            dc.updateNautilusPill(visible = true, text = selText, isSelectionMode = true)
+            return
+        }
+
+        val count = lastDesktopVisibleFileCount
+        val base = if (isSearching) {
+            getQuantityString(R.plurals.desktop_status_search_results, count, count)
+        } else {
+            getQuantityString(R.plurals.desktop_status_items_count, count, count)
+        }
+        val spacePart = if (dest == ExplorerDestination.DIRECTORY && !isSearching) {
+            lastDesktopVolumeSpaceText
+        } else {
+            ""
+        }
+        val combined = if (spacePart.isNotEmpty()) "$base · $spacePart" else base
+        dc.updateNautilusPill(visible = true, text = combined, isSelectionMode = false)
+    }
+
+    private fun refreshDesktopVolumeSpace() {
+        if (desktopChrome == null) return
+        volumeSpaceJob?.cancel()
+        if (viewModel.destination != ExplorerDestination.DIRECTORY || !viewModel.hasTrail) {
+            lastDesktopVolumeSpaceText = ""
+            updateDesktopNautilusPill()
+            return
+        }
+        val requestedPath = viewModel.currentPath
+        if (requestedPath.isArchivePath) {
+            lastDesktopVolumeSpaceText = getString(R.string.desktop_status_archive_readonly)
+            updateDesktopNautilusPill()
+            return
+        }
+        if (!requestedPath.isLinuxPath) {
+            lastDesktopVolumeSpaceText = ""
+            updateDesktopNautilusPill()
+            return
+        }
+        val linuxStr = requestedPath.toString()
+        val primaryRoot = Environment.getExternalStorageDirectory().absolutePath
+        val volumeKey = DesktopInteractionLogic.normalizeLinuxVolumeKey(linuxStr, primaryRoot)
+        val now = SystemClock.elapsedRealtime()
+        val cached = volumeSpaceCache[volumeKey]
+        if (cached != null && (now - cached.first) < VOLUME_SPACE_CACHE_TTL_MS) {
+            lastDesktopVolumeSpaceText = cached.second
+            updateDesktopNautilusPill()
+            return
+        }
+        lastDesktopVolumeSpaceText = ""
+        updateDesktopNautilusPill()
+        val appCtx = requireContext().applicationContext
+        volumeSpaceJob = viewLifecycleOwner.lifecycleScope.launch {
+            val formatted = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(2500L) {
+                    runCatching {
+                        val probePath = if (linuxStr == "/") {
+                            Environment.getRootDirectory().path
+                        } else {
+                            linuxStr
+                        }
+                        val f = File(probePath)
+                        val total = f.totalSpace
+                        if (total <= 0L) return@runCatching ""
+                        val free = f.freeSpace.coerceAtLeast(0L)
+                        appCtx.getString(
+                            R.string.desktop_status_free_compact,
+                            free.asFileSize().formatHumanReadable(appCtx)
+                        )
+                    }.getOrDefault("")
+                }.orEmpty()
+            }
+            if (!isActive || !isAdded || desktopChrome == null) return@launch
+            if (viewModel.destination != ExplorerDestination.DIRECTORY ||
+                viewModel.currentPath != requestedPath
+            ) {
+                return@launch
+            }
+            if (formatted.isNotEmpty()) {
+                volumeSpaceCache[volumeKey] = SystemClock.elapsedRealtime() to formatted
+            }
+            lastDesktopVolumeSpaceText = formatted
+            updateDesktopNautilusPill()
+        }
+    }
+
+    override fun onMouseDoubleClickPickableFile(file: FileItem) {
+        val pick = viewModel.pickOptions ?: run {
+            openFile(file)
+            return
+        }
+        when (pick.mode) {
+            PickOptions.Mode.OPEN_FILE -> pickFiles(fileItemSetOf(file))
+            PickOptions.Mode.CREATE_FILE -> confirmReplaceFile(file)
+            PickOptions.Mode.OPEN_DIRECTORY -> openFile(file)
+        }
+    }
+
+    override fun onItemContextClick(file: FileItem, rawX: Float, rawY: Float): Boolean {
+        val dc = desktopChrome ?: return false
+        val pick = viewModel.pickOptions
+        val selected = viewModel.selectedFiles
+        val isMulti = selected.size > 1 && file in selected
+        if (!isMulti && pick == null) {
+            if (adapter.isFileSelectable(file)) {
+                viewModel.replaceSelectedFiles(fileItemSetOf(file))
+                adapter.selectionAnchorPath = file.path
+            } else {
+                viewModel.clearSelectedFiles()
+            }
+        }
+        val popup = dc.createCursorAnchoredPopupMenu(rawX, rawY)
+        val menu = popup.menu
+        if (pick != null) {
+            if (file.attributes.isDirectory) {
+                menu.add(Menu.NONE, CTX_OPEN, 0, R.string.desktop_context_open)
+            } else if (adapter.isFileSelectable(file)) {
+                menu.add(
+                    Menu.NONE,
+                    CTX_PICK_CONFIRM,
+                    0,
+                    if (pick.mode == PickOptions.Mode.CREATE_FILE) R.string.save else R.string.select
+                )
+            }
+            if (menu.size() == 0) return true
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    CTX_OPEN -> { openFile(file); true }
+                    CTX_PICK_CONFIRM -> { onMouseDoubleClickPickableFile(file); true }
+                    else -> false
+                }
+            }
+            popup.show()
+            return true
+        }
+
+        val canArchiveHere = viewModel.destination == ExplorerDestination.DIRECTORY &&
+            !viewModel.currentPath.fileSystem.isReadOnly
+
+        if (isMulti) {
+            val targets = viewModel.selectedFiles.toCollection(fileItemSetOf())
+            val anyRo = targets.any { it.path.fileSystem.isReadOnly }
+            val allArchives = targets.all { it.path.isArchivePath }
+            val allFav = FavoritesStore.areAllFavorites(requireContext(), targets)
+            if (!anyRo) menu.add(Menu.NONE, CTX_CUT, 1, R.string.cut)
+            menu.add(
+                Menu.NONE,
+                CTX_COPY,
+                2,
+                if (allArchives) R.string.file_list_select_action_extract else R.string.copy
+            )
+            menu.add(
+                Menu.NONE,
+                CTX_FAVORITE,
+                3,
+                if (allFav) R.string.action_remove_favorite else R.string.action_add_favorite
+            )
+            if (canArchiveHere && !allArchives) {
+                menu.add(Menu.NONE, CTX_ARCHIVE, 4, R.string.file_item_action_archive)
+            }
+            menu.add(Menu.NONE, CTX_SHARE, 5, R.string.share)
+            if (!anyRo) menu.add(Menu.NONE, CTX_DELETE, 6, R.string.delete)
+            popup.setOnMenuItemClickListener { item ->
+                when (item.itemId) {
+                    CTX_CUT -> { cutFiles(targets); true }
+                    CTX_COPY -> { copyFiles(targets); true }
+                    CTX_FAVORITE -> { toggleFavoritesForSelection(targets); true }
+                    CTX_ARCHIVE -> { showCreateArchiveDialog(targets); true }
+                    CTX_SHARE -> { shareFiles(targets); true }
+                    CTX_DELETE -> { confirmDeleteFiles(targets); true }
+                    else -> false
+                }
+            }
+            popup.show()
+            return true
+        }
+
+        val isDir = file.attributes.isDirectory
+        val isRo = file.path.fileSystem.isReadOnly
+        val isArchive = file.path.isArchivePath
+        val isFav = file.path.toUri().toString() in FavoritesStore.urisLiveData.value.orEmpty()
+        menu.add(Menu.NONE, CTX_OPEN, 0, R.string.desktop_context_open)
+        if (!isDir) menu.add(Menu.NONE, CTX_OPEN_WITH, 1, R.string.file_item_action_open_with)
+        if (isDir && isTabBarVisible) menu.add(Menu.NONE, CTX_NEW_TAB, 2, R.string.action_open_in_new_tab)
+        if (adapter.showOpenLocation && file.path.parent != null) {
+            menu.add(Menu.NONE, CTX_OPEN_LOCATION, 3, R.string.action_open_location)
+        }
+        if (!isRo) menu.add(Menu.NONE, CTX_CUT, 4, R.string.cut)
+        menu.add(Menu.NONE, CTX_COPY, 5, if (isArchive) R.string.file_item_action_extract else R.string.copy)
+        if (!isRo) menu.add(Menu.NONE, CTX_RENAME, 6, R.string.rename)
+        menu.add(Menu.NONE, CTX_FAVORITE, 7, if (isFav) R.string.action_remove_favorite else R.string.action_add_favorite)
+        if (file.isArchiveFile) menu.add(Menu.NONE, CTX_EXTRACT, 8, R.string.file_item_action_extract)
+        if (canArchiveHere && !isArchive) {
+            menu.add(Menu.NONE, CTX_ARCHIVE, 9, R.string.file_item_action_archive)
+        }
+        menu.add(Menu.NONE, CTX_SHARE, 10, R.string.share)
+        menu.add(Menu.NONE, CTX_COPY_PATH, 11, R.string.file_item_action_copy_path)
+        if (isDir) menu.add(Menu.NONE, CTX_BOOKMARK, 12, R.string.file_item_action_add_bookmark)
+        if (!isRo) menu.add(Menu.NONE, CTX_DELETE, 13, R.string.delete)
+        menu.add(Menu.NONE, CTX_PROPERTIES, 14, R.string.file_item_action_properties)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                CTX_OPEN -> { viewModel.clearSelectedFiles(); openFile(file); true }
+                CTX_OPEN_WITH -> { openFileWith(file); true }
+                CTX_NEW_TAB -> { openInNewTab(file); true }
+                CTX_OPEN_LOCATION -> { openFileLocation(file); true }
+                CTX_CUT -> { cutFile(file); true }
+                CTX_COPY -> { copyFile(file); true }
+                CTX_RENAME -> { showRenameFileDialog(file); true }
+                CTX_FAVORITE -> { toggleFavorite(file); true }
+                CTX_EXTRACT -> { extractFile(file); true }
+                CTX_ARCHIVE -> { showCreateArchiveDialog(file); true }
+                CTX_SHARE -> { shareFile(file); true }
+                CTX_COPY_PATH -> { copyPath(file); true }
+                CTX_BOOKMARK -> { addBookmark(file); true }
+                CTX_DELETE -> { confirmDeleteFile(file); true }
+                CTX_PROPERTIES -> { showPropertiesDialog(file); true }
+                else -> false
+            }
+        }
+        popup.show()
+        return true
+    }
+
+    private fun showDesktopEmptyAreaContextMenu(rawX: Float, rawY: Float) {
+        val dc = desktopChrome ?: return
+        if (viewModel.destination != ExplorerDestination.DIRECTORY || viewModel.searchState.isSearching) {
+            return
+        }
+        if (viewModel.selectedFiles.isNotEmpty()) {
+            viewModel.clearSelectedFiles()
+        }
+        val pick = viewModel.pickOptions
+        val isRo = viewModel.currentPath.fileSystem.isReadOnly
+        val popup = dc.createCursorAnchoredPopupMenu(rawX, rawY)
+        val menu = popup.menu
+        if (pick == null && !isRo) {
+            menu.add(Menu.NONE, CTX_EMPTY_NEW_FOLDER, 0, R.string.desktop_context_new_folder)
+            menu.add(Menu.NONE, CTX_EMPTY_NEW_FILE, 1, R.string.desktop_context_new_file)
+            if (viewModel.pasteState.files.isNotEmpty()) {
+                menu.add(Menu.NONE, CTX_EMPTY_PASTE, 2, R.string.desktop_context_paste)
+            }
+        }
+        menu.add(Menu.NONE, CTX_EMPTY_REFRESH, 3, R.string.desktop_context_refresh)
+        if (adapter.itemCount > 0 && (pick == null || pick.allowMultiple)) {
+            menu.add(Menu.NONE, CTX_EMPTY_SELECT_ALL, 4, R.string.desktop_context_select_all)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                CTX_EMPTY_NEW_FOLDER -> { showCreateDirectoryDialog(); true }
+                CTX_EMPTY_NEW_FILE -> { showCreateFileDialog(); true }
+                CTX_EMPTY_PASTE -> { pasteFiles(currentPath); true }
+                CTX_EMPTY_REFRESH -> { refresh(); true }
+                CTX_EMPTY_SELECT_ALL -> { selectAllFiles(); true }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
+    override fun isDragAndDropAllowed(): Boolean =
+        viewModel.pickOptions == null &&
+            (viewModel.destination == ExplorerDestination.DIRECTORY ||
+                viewModel.destination == ExplorerDestination.RECENTS ||
+                viewModel.destination == ExplorerDestination.FAVORITES)
+
+    override fun currentDragSourceDestination(): ExplorerDestination = viewModel.destination
+
+    private fun computePathVolumeKey(path: Path): String = when {
+        path.isArchivePath -> "archive:${path.fileSystem}"
+        path.isLinuxPath -> DesktopInteractionLogic.normalizeLinuxVolumeKey(
+            path.toString(),
+            Environment.getExternalStorageDirectory().absolutePath
+        )
+        path.isDocumentPath -> "document:${(path as? DocumentResolver.Path)?.treeUri ?: path.fileSystem}"
+        path is SmbPath -> {
+            val share = path.sharePath?.name.orEmpty()
+            "smb:${path.authority}/$share"
+        }
+        else -> {
+            val uri = runCatching { path.toUri() }.getOrNull()
+            val authority = uri?.authority?.takeIf { it.isNotEmpty() } ?: path.fileSystem
+            "${uri?.scheme ?: "other"}:$authority"
+        }
+    }
+
+    private fun toDragSourceItems(
+        files: List<FileItem>,
+        includeTrashCheck: Boolean = false
+    ): List<DesktopInteractionLogic.DragSourceItem> =
+        files.map { file ->
+            val p = file.path
+            DesktopInteractionLogic.DragSourceItem(
+                normalizedPath = p.toUri().toString(),
+                parentPath = p.parent?.toUri()?.toString(),
+                volumeKey = computePathVolumeKey(p),
+                isDirectory = file.attributes.isDirectory,
+                isReadOnly = p.fileSystem.isReadOnly,
+                isArchive = p.isArchivePath,
+                canTrash = if (includeTrashCheck) TrashManager.isTrashablePathFast(p) else false
+            )
+        }
+
+    override fun canAcceptDropOnDirectory(files: List<FileItem>, targetPath: Path): Boolean {
+        if (viewModel.pickOptions != null || files.isEmpty()) return false
+        val decision = DesktopInteractionLogic.validateDirectoryDrop(
+            items = toDragSourceItems(files, includeTrashCheck = false),
+            targetPath = targetPath.toUri().toString(),
+            targetVolumeKey = computePathVolumeKey(targetPath),
+            targetIsReadOnly = targetPath.fileSystem.isReadOnly
+        )
+        return decision.operation == DesktopInteractionLogic.DropOperation.MOVE ||
+            decision.operation == DesktopInteractionLogic.DropOperation.COPY
+    }
+
+    override fun canAcceptDropOnTrash(files: List<FileItem>): Boolean {
+        if (viewModel.pickOptions != null || files.isEmpty()) return false
+        return DesktopInteractionLogic.validateTrashDrop(
+            toDragSourceItems(files, includeTrashCheck = true)
+        ).operation == DesktopInteractionLogic.DropOperation.TRASH
+    }
+
+    override fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {
+        if (viewModel.pickOptions != null || files.isEmpty()) return
+        val sourceItems = toDragSourceItems(files, includeTrashCheck = false)
+        val decision = DesktopInteractionLogic.validateDirectoryDrop(
+            items = sourceItems,
+            targetPath = targetPath.toUri().toString(),
+            targetVolumeKey = computePathVolumeKey(targetPath),
+            targetIsReadOnly = targetPath.fileSystem.isReadOnly
+        )
+        when (decision.operation) {
+            DesktopInteractionLogic.DropOperation.REJECT_READ_ONLY -> {
+                showToast(R.string.desktop_drop_readonly)
+            }
+            DesktopInteractionLogic.DropOperation.REJECT_INVALID -> {
+                showToast(R.string.desktop_drop_invalid)
+            }
+            DesktopInteractionLogic.DropOperation.MOVE,
+            DesktopInteractionLogic.DropOperation.COPY -> {
+                val allowedSet = decision.actionablePaths.toHashSet()
+                val actionableFiles = files.filter { it.path.toUri().toString() in allowedSet }
+                if (actionableFiles.isEmpty()) return
+                val sourcePaths = makePathListForJob(actionableFiles.toCollection(fileItemSetOf()))
+                val isMove = decision.operation == DesktopInteractionLogic.DropOperation.MOVE
+                AppLogStore.logActivity(
+                    requireContext(),
+                    if (isMove) "DND_MOVE" else "DND_COPY",
+                    "${if (isMove) "Move" else "Copy"} ${sourcePaths.size} item(s) -> ${targetPath.toUserFriendlyString()}"
+                )
+                if (isMove) {
+                    FileJobService.move(sourcePaths, targetPath, requireContext())
+                } else {
+                    FileJobService.copy(sourcePaths, targetPath, requireContext())
+                }
+                viewModel.clearSelectedFiles()
+            }
+            else -> Unit
+        }
+    }
+
+    override fun onDropFilesOnTrash(files: List<FileItem>) {
+        if (viewModel.pickOptions != null || files.isEmpty()) return
+        val decision = DesktopInteractionLogic.validateTrashDrop(
+            toDragSourceItems(files, includeTrashCheck = true)
+        )
+        when (decision.operation) {
+            DesktopInteractionLogic.DropOperation.TRASH -> {
+                confirmDeleteFiles(files.toCollection(fileItemSetOf()))
+            }
+            DesktopInteractionLogic.DropOperation.REJECT_UNTRASHABLE -> {
+                showToast(R.string.desktop_drop_trash_local_only)
+            }
+            else -> Unit
+        }
+    }
+
+    // endregion
+
     @Parcelize
     class Args(val intent: Intent) : ParcelableArgs
 
@@ -3494,10 +5486,19 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val root: View,
         val drawerLayout: DrawerLayout? = null,
         val persistentDrawerLayout: PersistentDrawerLayout? = null,
+        val navigationFragment: View? = null,
+        val desktopRootOverlayHost: FrameLayout? = null,
+        val desktopRightPane: DesktopRightPaneLayout? = null,
+        val desktopContentCardLayout: DesktopContentCardLayout? = null,
+        val desktopChromeBinding: FileListFragmentDesktopChromeIncludeBinding? = null,
+        val desktopNautilusPill: MaterialCardView? = null,
+        val desktopNautilusText: TextView? = null,
+        val desktopNautilusClearButton: ImageButton? = null,
+        val desktopContextMenuAnchor: View? = null,
         val persistentBarLayout: PersistentBarLayout,
-        val appBarLayout: CoordinatorAppBarLayout,
-        val toolbar: Toolbar,
-        val overlayToolbar: Toolbar,
+        val appBarLayout: CoordinatorAppBarLayout? = null,
+        val toolbar: Toolbar? = null,
+        val overlayToolbar: Toolbar? = null,
         val tabBarContainer: View,
         val tabBarRecyclerView: RecyclerView,
         val newTabButton: View,
@@ -3514,7 +5515,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val bottomBarLayout: ViewGroup,
         val bottomToolbar: Toolbar,
         val bottomCreateFileNameEdit: EditText,
-        val speedDialView: SpeedDialView
+        val speedDialView: SpeedDialView? = null
     ) {
         companion object {
             fun inflate(
@@ -3524,11 +5525,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             ): Binding {
                 val binding = FileListFragmentBinding.inflate(inflater, root, attachToRoot)
                 val bindingRoot = binding.root
+                val isDesktop = inflater.context.resources.getBoolean(R.bool.is_desktop_split_layout)
                 val includeBinding = FileListFragmentIncludeBinding.bind(bindingRoot)
-                val appBarBinding = FileListFragmentAppBarIncludeBinding.bind(bindingRoot)
                 val contentBinding = FileListFragmentContentIncludeBinding.bind(bindingRoot)
                 val bottomBarBinding = FileListFragmentBottomBarIncludeBinding.bind(bindingRoot)
-                val speedDialBinding = FileListFragmentSpeedDialIncludeBinding.bind(bindingRoot)
                 val homeBinding = HomeDashboardIncludeBinding.bind(
                     bindingRoot.findViewById(R.id.homeSwipeRefreshLayout)
                 )
@@ -3536,19 +5536,75 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     bindingRoot.findViewById(R.id.trashContainer)
                 )
                 val trashUndoPill: View = bindingRoot.findViewById(R.id.trashUndoPill)
-                return Binding(
-                    bindingRoot, includeBinding.drawerLayout, includeBinding.persistentDrawerLayout,
-                    includeBinding.persistentBarLayout, appBarBinding.appBarLayout,
-                    appBarBinding.toolbar, appBarBinding.overlayToolbar,
-                    appBarBinding.tabBarContainer, appBarBinding.tabBarRecyclerView,
-                    appBarBinding.newTabButton,
-                    appBarBinding.breadcrumbLayout, contentBinding.contentLayout,
-                    contentBinding.progress, contentBinding.errorText, contentBinding.emptyView,
-                    contentBinding.swipeRefreshLayout, contentBinding.recyclerView,
-                    homeBinding, trashBinding, trashUndoPill,
-                    bottomBarBinding.bottomBarLayout, bottomBarBinding.bottomToolbar,
-                    bottomBarBinding.bottomCreateFileNameEdit, speedDialBinding.speedDialView
-                )
+
+                return if (isDesktop) {
+                    val desktopChrome = FileListFragmentDesktopChromeIncludeBinding.bind(bindingRoot)
+                    Binding(
+                        root = bindingRoot,
+                        drawerLayout = null,
+                        persistentDrawerLayout = includeBinding.persistentDrawerLayout,
+                        navigationFragment = includeBinding.navigationFragment,
+                        desktopRootOverlayHost = includeBinding.desktopRootOverlayHost,
+                        desktopRightPane = includeBinding.desktopRightPane,
+                        desktopContentCardLayout = includeBinding.desktopContentCardLayout,
+                        desktopChromeBinding = desktopChrome,
+                        desktopNautilusPill = contentBinding.desktopNautilusPill,
+                        desktopNautilusText = contentBinding.desktopNautilusText,
+                        desktopNautilusClearButton = contentBinding.desktopNautilusClearButton,
+                        desktopContextMenuAnchor = includeBinding.desktopContextMenuAnchor,
+                        persistentBarLayout = includeBinding.persistentBarLayout,
+                        appBarLayout = null,
+                        toolbar = null,
+                        overlayToolbar = null,
+                        tabBarContainer = includeBinding.tabBarContainer!!,
+                        tabBarRecyclerView = includeBinding.tabBarRecyclerView!!,
+                        newTabButton = includeBinding.newTabButton!!,
+                        breadcrumbLayout = desktopChrome.breadcrumbLayout,
+                        contentLayout = contentBinding.contentLayout as ViewGroup,
+                        progress = contentBinding.progress,
+                        errorText = contentBinding.errorText,
+                        emptyView = contentBinding.emptyView,
+                        swipeRefreshLayout = contentBinding.swipeRefreshLayout,
+                        recyclerView = contentBinding.recyclerView,
+                        homeBinding = homeBinding,
+                        trashBinding = trashBinding,
+                        trashUndoPill = trashUndoPill,
+                        bottomBarLayout = bottomBarBinding.bottomBarLayout,
+                        bottomToolbar = bottomBarBinding.bottomToolbar,
+                        bottomCreateFileNameEdit = bottomBarBinding.bottomCreateFileNameEdit,
+                        speedDialView = null
+                    )
+                } else {
+                    val appBarBinding = FileListFragmentAppBarIncludeBinding.bind(bindingRoot)
+                    val speedDialBinding = FileListFragmentSpeedDialIncludeBinding.bind(bindingRoot)
+                    Binding(
+                        root = bindingRoot,
+                        drawerLayout = includeBinding.drawerLayout,
+                        persistentDrawerLayout = null,
+                        navigationFragment = includeBinding.navigationFragment,
+                        persistentBarLayout = includeBinding.persistentBarLayout,
+                        appBarLayout = appBarBinding.appBarLayout,
+                        toolbar = appBarBinding.toolbar,
+                        overlayToolbar = appBarBinding.overlayToolbar,
+                        tabBarContainer = appBarBinding.tabBarContainer,
+                        tabBarRecyclerView = appBarBinding.tabBarRecyclerView,
+                        newTabButton = appBarBinding.newTabButton,
+                        breadcrumbLayout = appBarBinding.breadcrumbLayout,
+                        contentLayout = contentBinding.contentLayout as ViewGroup,
+                        progress = contentBinding.progress,
+                        errorText = contentBinding.errorText,
+                        emptyView = contentBinding.emptyView,
+                        swipeRefreshLayout = contentBinding.swipeRefreshLayout,
+                        recyclerView = contentBinding.recyclerView,
+                        homeBinding = homeBinding,
+                        trashBinding = trashBinding,
+                        trashUndoPill = trashUndoPill,
+                        bottomBarLayout = bottomBarBinding.bottomBarLayout,
+                        bottomToolbar = bottomBarBinding.bottomToolbar,
+                        bottomCreateFileNameEdit = bottomBarBinding.bottomCreateFileNameEdit,
+                        speedDialView = speedDialBinding.speedDialView
+                    )
+                }
             }
         }
     }

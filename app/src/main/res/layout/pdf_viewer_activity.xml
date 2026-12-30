@@ -108,15 +108,15 @@
         android:clipChildren="false"
         android:clipToPadding="false"
         android:orientation="vertical"
-        android:paddingTop="8dp"
+        android:paddingTop="@dimen/pdf_top_bar_margin_top"
         android:paddingBottom="4dp">
 
         <FrameLayout
             android:id="@+id/topPillSlot"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_marginEnd="12dp"
+            android:layout_marginStart="@dimen/pdf_top_bar_margin_horizontal"
+            android:layout_marginEnd="@dimen/pdf_top_bar_margin_horizontal"
             android:clipChildren="false"
             android:clipToPadding="false">
 
@@ -125,11 +125,13 @@
             android:id="@+id/titlePillCard"
             style="@style/Widget.MaterialFiles.FloatingPillBarCard"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            app:cardCornerRadius="@dimen/pdf_top_bar_corner_radius">
 
             <LinearLayout
+                android:id="@+id/titlePillRow"
                 android:layout_width="match_parent"
-                android:layout_height="?actionBarSize"
+                android:layout_height="@dimen/pdf_top_bar_height"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="4dp"
@@ -201,11 +203,13 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:visibility="gone"
-            app:cardBackgroundColor="?colorSurfaceContainerHighest">
+            app:cardBackgroundColor="?colorSurfaceContainerHighest"
+            app:cardCornerRadius="@dimen/pdf_top_bar_corner_radius">
 
             <LinearLayout
+                android:id="@+id/searchPillRow"
                 android:layout_width="match_parent"
-                android:layout_height="?actionBarSize"
+                android:layout_height="@dimen/pdf_top_bar_height"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="4dp"
@@ -292,12 +296,12 @@
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/pdfTabBarRecyclerView"
             android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:layout_marginTop="6dp"
+            android:layout_height="@dimen/pdf_tab_bar_height"
+            android:layout_marginTop="@dimen/pdf_tab_bar_margin_top"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:overScrollMode="never"
-            android:paddingStart="12dp"
+            android:paddingStart="@dimen/pdf_top_bar_margin_horizontal"
             android:paddingEnd="6dp" />
     </LinearLayout>
 

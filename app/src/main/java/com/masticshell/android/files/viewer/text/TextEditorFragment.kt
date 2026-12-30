@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -420,6 +421,46 @@ class TextEditorFragment : Fragment(), ConfirmReloadDialogFragment.Listener,
             }
             else -> super.onOptionsItemSelected(item)
         }
+
+    fun handleDesktopKeyEvent(event: KeyEvent): Boolean {
+        if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) return false
+        if (!isAdded || view == null || !this::binding.isInitialized) return false
+        val hasCtrlShift = event.hasModifiers(KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON)
+        val hasCtrlOnly = event.hasModifiers(KeyEvent.META_CTRL_ON)
+        // Check Ctrl+Shift+S strictly BEFORE Ctrl+S; never intercept EditText Ctrl+A/C/X/V/Z/Y.
+        return when {
+            event.keyCode == KeyEvent.KEYCODE_S && hasCtrlShift -> {
+                val tab = sessionVm.activeTab() ?: return false
+                if (tab.textState is DataState.Success && tab.writeFileState.isReady) {
+                    launchSaveAs(tab, closeAfterSave = false)
+                }
+                true
+            }
+            event.keyCode == KeyEvent.KEYCODE_S && hasCtrlOnly -> {
+                saveActiveTab()
+                true
+            }
+            (event.keyCode == KeyEvent.KEYCODE_N || event.keyCode == KeyEvent.KEYCODE_T) && hasCtrlOnly -> {
+                addNewBlankDraftTab(draftId = UUID.randomUUID().toString(), focusKeyboard = true)
+                true
+            }
+            event.keyCode == KeyEvent.KEYCODE_W && hasCtrlOnly -> {
+                val tab = sessionVm.activeTab() ?: return false
+                requestCloseTab(tab.tabId)
+                true
+            }
+            event.keyCode == KeyEvent.KEYCODE_TAB && (hasCtrlOnly || hasCtrlShift) -> {
+                if (sessionVm.tabs.size > 1) {
+                    val idx = sessionVm.activeIndex()
+                    val delta = if (hasCtrlShift) -1 else 1
+                    val nextIdx = (idx + delta + sessionVm.tabs.size) % sessionVm.tabs.size
+                    selectTab(sessionVm.tabs[nextIdx].tabId)
+                }
+                true
+            }
+            else -> false
+        }
+    }
 
     fun enqueueIncomingIntent(intent: Intent) {
         if (isAdded && view != null && this::binding.isInitialized && sessionVm.initialized) {

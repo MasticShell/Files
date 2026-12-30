@@ -37,6 +37,7 @@ import com.masticshell.android.files.file.JavaFile
 import com.masticshell.android.files.file.asFileSize
 import com.masticshell.android.files.file.fileSize
 import com.masticshell.android.files.file.iconRes
+import com.masticshell.android.files.filelist.DesktopInteractionLogic
 import com.masticshell.android.files.filelist.extension
 import com.masticshell.android.files.filelist.name
 import com.masticshell.android.files.filelist.supportsThumbnail
@@ -85,6 +86,7 @@ class HomeDashboardController(
     )
 
     private val foldersLayoutManager = GridLayoutManager(binding.root.context, 2)
+    private var useTwoColumnStorages: Boolean = false
 
     init {
         val context = binding.root.context
@@ -100,17 +102,28 @@ class HomeDashboardController(
         binding.homeFoldersRecyclerView.layoutManager = foldersLayoutManager
         binding.homeFoldersRecyclerView.adapter = foldersAdapter
 
-        updateFolderSpanCount(context.resources.configuration.screenWidthDp)
+        updateDesktopMetrics(context.resources.configuration.screenWidthDp)
+    }
+
+    fun setCollectionsVisible(visible: Boolean) {
+        binding.homeCollectionsSection.isVisible = visible
     }
 
     fun updateFolderSpanCount(widthDp: Int) {
-        val spans = when {
-            widthDp >= 840 -> 4
-            widthDp >= 600 -> 3
-            else -> 2
-        }
+        val spans = DesktopInteractionLogic.computeHomeFolderSpanCount(widthDp)
         if (foldersLayoutManager.spanCount != spans) {
             foldersLayoutManager.spanCount = spans
+        }
+    }
+
+    fun updateDesktopMetrics(paneWidthDp: Int) {
+        updateFolderSpanCount(paneWidthDp)
+        val wantTwoCols = DesktopInteractionLogic.shouldUseTwoColumnHomeStorages(paneWidthDp)
+        if (wantTwoCols != useTwoColumnStorages) {
+            useTwoColumnStorages = wantTwoCols
+            if (binding.homeStoragesContainer.childCount > 0) {
+                refreshStorages()
+            }
         }
     }
 
@@ -186,6 +199,7 @@ class HomeDashboardController(
         val container = binding.homeStoragesContainer
         container.removeAllViews()
 
+        val cardViews = mutableListOf<View>()
         val storages = Settings.STORAGES.valueCompat.filter { it.isVisible }
         for (storage in storages) {
             val itemBinding = HomeStorageItemBinding.inflate(inflater, container, false)
@@ -215,7 +229,7 @@ class HomeDashboardController(
                 listener.onEditStorage(storage)
                 true
             }
-            container.addView(itemBinding.root)
+            cardViews += itemBinding.root
         }
 
         if (Environment::class.supportsExternalStorageManager()) {
@@ -245,11 +259,54 @@ class HomeDashboardController(
                     listener.onEditRemovableVolume(vol)
                     true
                 }
-                container.addView(itemBinding.root)
+                cardViews += itemBinding.root
             }
         }
 
-        val hasAny = container.childCount > 0
+        if (useTwoColumnStorages && cardViews.size > 1) {
+            val gapPx = (8f * context.resources.displayMetrics.density).toInt()
+            var i = 0
+            while (i < cardViews.size) {
+                val row = android.widget.LinearLayout(context).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = gapPx
+                    }
+                }
+                val first = cardViews[i]
+                val lp1 = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    marginEnd = gapPx / 2
+                }
+                first.layoutParams = lp1
+                row.addView(first)
+                if (i + 1 < cardViews.size) {
+                    val second = cardViews[i + 1]
+                    val lp2 = android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                        marginStart = gapPx / 2
+                    }
+                    second.layoutParams = lp2
+                    row.addView(second)
+                } else {
+                    val spacer = View(context).apply {
+                        layoutParams = android.widget.LinearLayout.LayoutParams(0, 0, 1f).apply {
+                            marginStart = gapPx / 2
+                        }
+                    }
+                    row.addView(spacer)
+                }
+                container.addView(row)
+                i += 2
+            }
+        } else {
+            for (card in cardViews) {
+                container.addView(card)
+            }
+        }
+
+        val hasAny = cardViews.isNotEmpty()
         binding.homeStoragesHeader.isVisible = hasAny
         container.isVisible = hasAny
     }

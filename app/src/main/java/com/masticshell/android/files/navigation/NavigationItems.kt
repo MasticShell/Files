@@ -5,6 +5,7 @@
 
 package com.masticshell.android.files.navigation
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -23,16 +24,22 @@ import com.masticshell.android.files.compat.isPrimaryCompat
 import com.masticshell.android.files.compat.pathCompat
 import com.masticshell.android.files.file.JavaFile
 import com.masticshell.android.files.file.asFileSize
+import com.masticshell.android.files.file.storageVolume
 import com.masticshell.android.files.filelist.ExplorerDestination
 import com.masticshell.android.files.ftpserver.FtpServerActivity
 import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.settings.SettingsActivity
 import com.masticshell.android.files.settings.StandardDirectoryListActivity
 import com.masticshell.android.files.storage.AddStorageDialogActivity
+import com.masticshell.android.files.storage.DocumentTree
 import com.masticshell.android.files.storage.FileSystemRoot
+import com.masticshell.android.files.storage.FtpServer
 import com.masticshell.android.files.storage.RemovableVolumePrefsStore
+import com.masticshell.android.files.storage.SftpServer
+import com.masticshell.android.files.storage.SmbServer
 import com.masticshell.android.files.storage.Storage
 import com.masticshell.android.files.storage.StorageVolumeListLiveData
+import com.masticshell.android.files.storage.WebDavServer
 import com.masticshell.android.files.util.createIntent
 import com.masticshell.android.files.util.isMounted
 import com.masticshell.android.files.util.putArgs
@@ -73,8 +80,53 @@ private val storageItems: List<NavigationItem>
             if (it.path != null) PathStorageItem(it) else IntentStorageItem(it)
         }
 
+internal class HomeDestinationItem : NavigationItem() {
+    override val id: Long = -1001L
+
+    @DrawableRes
+    override val iconRes: Int = R.drawable.ic_home_24dp
+
+    override fun getTitle(context: Context): String = context.getString(R.string.home_title)
+
+    override fun isChecked(listener: Listener): Boolean =
+        listener.currentDestination == ExplorerDestination.HOME ||
+            listener.currentDestination == ExplorerDestination.RECENTS
+
+    override fun onClick(listener: Listener) {
+        listener.navigateToHome()
+        listener.closeNavigationDrawer()
+    }
+}
+
+internal class SectionHeaderItem(
+    val section: DesktopSidebarSection,
+    val isCollapsed: Boolean
+) : NavigationItem() {
+    override val id: Long = when (section) {
+        DesktopSidebarSection.FOLDERS -> -2001L
+        DesktopSidebarSection.STORAGES -> -2002L
+        DesktopSidebarSection.NETWORK -> -2003L
+        DesktopSidebarSection.TOP -> -2004L
+    }
+
+    override val iconRes: Int? = null
+
+    override fun getTitle(context: Context): String = when (section) {
+        DesktopSidebarSection.FOLDERS -> context.getString(R.string.desktop_sidebar_section_folders)
+        DesktopSidebarSection.STORAGES -> context.getString(R.string.desktop_sidebar_section_storages)
+        DesktopSidebarSection.NETWORK -> context.getString(R.string.desktop_sidebar_section_network)
+        DesktopSidebarSection.TOP -> ""
+    }
+
+    override fun onClick(listener: Listener) {
+        listener.onToggleDesktopSection(section)
+    }
+}
+
 private class FavoritesDestinationItem : NavigationItem() {
     override val id: Long = -1002L
+
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.TOP
 
     @DrawableRes
     override val iconRes: Int = R.drawable.ic_star_white_24dp
@@ -98,6 +150,8 @@ private class TrashDestinationItem : NavigationItem() {
 
     override fun getTitle(context: Context): String = context.getString(R.string.trash_title)
 
+    override val isTrashDropTarget: Boolean = true
+
     override fun isChecked(listener: Listener): Boolean =
         listener.currentDestination == ExplorerDestination.TRASH
 
@@ -108,6 +162,8 @@ private class TrashDestinationItem : NavigationItem() {
 }
 
 private abstract class PathItem(val path: Path) : NavigationItem() {
+    override val dropTargetPath: Path
+        get() = path
     override fun isChecked(listener: Listener): Boolean =
         listener.currentDestination == ExplorerDestination.DIRECTORY &&
             listener.currentPath == path
@@ -136,6 +192,30 @@ private class PathStorageItem(
         @DrawableRes
         get() = storage.iconRes
 
+    override val desktopSection: DesktopSidebarSection
+        get() = if (storage is SmbServer || storage is SftpServer ||
+            storage is FtpServer || storage is WebDavServer
+        ) {
+            DesktopSidebarSection.NETWORK
+        } else {
+            DesktopSidebarSection.STORAGES
+        }
+
+    override val storageLinuxPath: String?
+        get() = storage.linuxPath
+
+    override val showStorageGauge: Boolean
+        get() = storage.linuxPath != null && storage !is FileSystemRoot
+
+    override val isDesktopStorageCard: Boolean
+        get() = desktopSection == DesktopSidebarSection.STORAGES
+
+    override val isRemovableVolume: Boolean
+        @SuppressLint("NewApi")
+        get() = storage is DocumentTree &&
+            !Environment::class.supportsExternalStorageManager() &&
+            storage.uri.storageVolume?.let { !it.isPrimaryCompat } == true
+
     override fun getTitle(context: Context): String = storage.getName(context)
 
     override fun getSubtitle(context: Context): String? =
@@ -158,6 +238,8 @@ private class IntentStorageItem(
 
     override val id: Long
         get() = storage.id
+
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.STORAGES
 
     override val iconRes: Int
         @DrawableRes
@@ -185,15 +267,29 @@ private val storageVolumeItems: List<NavigationItem>
 private class StorageVolumeItem(
     private val storageVolume: StorageVolume
 ) : PathItem(Paths.get(storageVolume.pathCompat)), NavigationRoot {
+    private val customName: String? =
+        RemovableVolumePrefsStore.get(application, storageVolume).customName
+
     override val id: Long
         get() = storageVolume.hashCode().toLong()
 
-    override val iconRes: Int
-        @DrawableRes
-        get() = RemovableVolumePrefsStore.resolveIconRes(application, storageVolume)
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.STORAGES
+
+    override val storageLinuxPath: String
+        get() = storageVolume.pathCompat
+
+    override val isRemovableVolume: Boolean = true
+
+    override val showStorageGauge: Boolean = true
+
+    override val isDesktopStorageCard: Boolean = true
+
+    @DrawableRes
+    override val iconRes: Int =
+        RemovableVolumePrefsStore.resolveIconRes(application, storageVolume)
 
     override fun getTitle(context: Context): String =
-        RemovableVolumePrefsStore.resolveDisplayName(context, storageVolume)
+        customName ?: storageVolume.getDescriptionCompat(context)
 
     override fun getSubtitle(context: Context): String? =
         getStorageSubtitle(storageVolume.pathCompat, context)
@@ -235,6 +331,8 @@ private fun getStorageSubtitle(linuxPath: String, context: Context): String? {
 private class AddStorageItem : NavigationItem() {
     override val id: Long = R.string.navigation_add_storage.toLong()
 
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.STORAGES
+
     @DrawableRes
     override val iconRes: Int = R.drawable.add_icon_white_24dp
 
@@ -262,6 +360,8 @@ private class StandardDirectoryItem(
 
     override val id: Long
         get() = standardDirectory.id
+
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.FOLDERS
 
     override val iconRes: Int
         @DrawableRes
@@ -392,6 +492,8 @@ private class BookmarkDirectoryItem(
     // the same path.
     override val id: Long
         get() = bookmarkDirectory.id
+
+    override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.FOLDERS
 
     @DrawableRes
     override val iconRes: Int = R.drawable.ic_menu_bookmark_24dp

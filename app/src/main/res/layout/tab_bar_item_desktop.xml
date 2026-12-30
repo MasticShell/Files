@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.masticshell.android.files.ui.ChromeTabItemView
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tabCard"
+    android:layout_width="160dp"
+    android:layout_height="32dp"
+    android:layout_marginEnd="0dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:focusableInTouchMode="false"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="11dp"
+    android:paddingEnd="6dp">
+
+    <ImageView
+        android:id="@+id/tabIcon"
+        android:layout_width="15dp"
+        android:layout_height="15dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/directory_icon_white_24dp" />
+
+    <TextView
+        android:id="@+id/tabTitle"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_marginEnd="4dp"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:includeFontPadding="false"
+        android:maxLines="1"
+        android:textSize="12.5sp" />
+
+    <ImageButton
+        android:id="@+id/tabCloseButton"
+        android:layout_width="22dp"
+        android:layout_height="22dp"
+        android:background="@drawable/tab_close_button_ripple"
+        android:contentDescription="@string/tab_close"
+        android:focusable="true"
+        android:focusableInTouchMode="false"
+        android:padding="4dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/close_icon_control_normal_24dp" />
+</com.masticshell.android.files.ui.ChromeTabItemView>

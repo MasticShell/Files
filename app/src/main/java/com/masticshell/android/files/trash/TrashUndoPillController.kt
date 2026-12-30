@@ -30,6 +30,11 @@ class TrashUndoPillController(private val pillView: View) {
     private var undoAction: ((List<TrashEntry>) -> Unit)? = null
     private var generation: Int = 0
 
+    var isShowing: Boolean = false
+        private set
+
+    var onVisibilityChanged: ((Boolean) -> Unit)? = null
+
     init {
         undoButton.setOnClickListener {
             val entries = pendingEntries
@@ -39,6 +44,12 @@ class TrashUndoPillController(private val pillView: View) {
                 action?.invoke(entries)
             }
         }
+    }
+
+    private fun setShowing(showing: Boolean) {
+        if (isShowing == showing) return
+        isShowing = showing
+        onVisibilityChanged?.invoke(showing)
     }
 
     fun show(
@@ -59,6 +70,7 @@ class TrashUndoPillController(private val pillView: View) {
 
         pillView.isVisible = true
         pillView.bringToFront()
+        setShowing(true)
         pillView.alpha = 0f
         pillView.translationY = pillView.resources.displayMetrics.density * 24f
         pillView.animate()
@@ -109,6 +121,7 @@ class TrashUndoPillController(private val pillView: View) {
             pillView.isVisible = false
             pillView.alpha = 1f
             pillView.translationY = 0f
+            setShowing(false)
             return
         }
         val offset = pillView.resources.displayMetrics.density * 20f
@@ -123,6 +136,7 @@ class TrashUndoPillController(private val pillView: View) {
                     pillView.isVisible = false
                     pillView.alpha = 1f
                     pillView.translationY = 0f
+                    setShowing(false)
                 }
             }
             .start()

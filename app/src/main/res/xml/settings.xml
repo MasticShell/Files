@@ -217,4 +217,12 @@
             android:title="@string/settings_backup_import_title"
             android:summary="@string/settings_backup_import_summary" />
     </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/navigation_about">
+
+        <Preference
+            android:key="@string/pref_key_about"
+            android:persistent="false"
+            android:title="@string/navigation_about" />
+    </PreferenceCategory>
 </PreferenceScreen>

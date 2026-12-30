@@ -2,5 +2,6 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:color="?colorPrimaryContainer" android:state_checked="true" />
     <item android:color="?colorPrimaryContainer" android:state_activated="true" />
+    <item android:color="?colorSurfaceContainerHigh" android:state_hovered="true" />
     <item android:color="@android:color/transparent" />
 </selector>

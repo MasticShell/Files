@@ -31,6 +31,7 @@ import android.text.TextWatcher
 import android.text.format.Formatter
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.animation.LinearInterpolator
 import android.view.inputmethod.EditorInfo
@@ -44,6 +45,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import androidx.lifecycle.ViewModelProvider
@@ -204,6 +206,7 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         }
 
         updateSystemBarAppearance()
+        applyResponsiveChromeMetrics()
 
         PdfEnginePool.registerEvictionListener(sessionVm.windowId) { evictedTabId, evictedEngine ->
             if (!isDestroyed && !isFinishing && ::binding.isInitialized &&
@@ -463,6 +466,7 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         if (!::binding.isInitialized) return
         applyAmoledViewerBackground()
         updateSystemBarAppearance()
+        applyResponsiveChromeMetrics()
         binding.fastScrollerView.refreshThemeColors()
         renderTabBar(scrollToActive = false)
         if (!isChromeVisible) {
@@ -471,6 +475,105 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && ::binding.isInitialized) {
+            val isSearchFocused = binding.searchEditText.hasFocus()
+            val hasCtrlOnly = event.hasModifiers(android.view.KeyEvent.META_CTRL_ON)
+            val hasCtrlShift = event.hasModifiers(
+                android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_SHIFT_ON
+            )
+            val hasCtrl = event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+            val unicode = event.getUnicodeChar(
+                event.metaState and android.view.KeyEvent.META_CTRL_MASK.inv()
+            ).toChar()
+
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE && event.hasNoModifiers() &&
+                event.repeatCount == 0 && isSearchMode
+            ) {
+                exitSearchMode()
+                return true
+            }
+            if (event.keyCode == android.view.KeyEvent.KEYCODE_F && hasCtrlOnly && event.repeatCount == 0) {
+                enterSearchMode()
+                return true
+            }
+            if (activeDialog == null) {
+                if (event.keyCode == android.view.KeyEvent.KEYCODE_W && hasCtrlOnly && event.repeatCount == 0) {
+                    sessionVm.activeTab()?.let { closeTab(it.tabId) }
+                    return true
+                }
+                if (event.keyCode == android.view.KeyEvent.KEYCODE_TAB && (hasCtrlOnly || hasCtrlShift) &&
+                    event.repeatCount == 0 && sessionVm.tabs.size > 1
+                ) {
+                    val idx = sessionVm.activeIndex()
+                    val delta = if (hasCtrlShift) -1 else 1
+                    val nextIdx = (idx + delta + sessionVm.tabs.size) % sessionVm.tabs.size
+                    selectTab(sessionVm.tabs[nextIdx].tabId)
+                    return true
+                }
+                if (!isSearchFocused) {
+                    // AZERTY / US / Numpad safe zoom shortcuts (Ctrl +/-/0 with or without Shift)
+                    if (hasCtrl) {
+                        when {
+                            event.keyCode == android.view.KeyEvent.KEYCODE_PLUS ||
+                                event.keyCode == android.view.KeyEvent.KEYCODE_EQUALS ||
+                                event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_ADD ||
+                                unicode == '+' -> {
+                                binding.pdfReaderView.zoomByFactor(1.25f)
+                                return true
+                            }
+                            event.keyCode == android.view.KeyEvent.KEYCODE_MINUS ||
+                                event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_SUBTRACT ||
+                                unicode == '-' -> {
+                                binding.pdfReaderView.zoomByFactor(0.8f)
+                                return true
+                            }
+                            event.keyCode == android.view.KeyEvent.KEYCODE_0 ||
+                                event.keyCode == android.view.KeyEvent.KEYCODE_NUMPAD_0 ||
+                                unicode == '0' -> {
+                                binding.pdfReaderView.resetZoomToFit()
+                                return true
+                            }
+                        }
+                    }
+                    if (event.hasNoModifiers()) {
+                        when (event.keyCode) {
+                            android.view.KeyEvent.KEYCODE_PAGE_DOWN -> {
+                                binding.pdfReaderView.stepPageBy(1)
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_PAGE_UP -> {
+                                binding.pdfReaderView.stepPageBy(-1)
+                                return true
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                                val mode = sessionVm.activeTab()?.displayMode
+                                if (mode == PdfDisplayMode.HORIZONTAL_PAGER || mode == PdfDisplayMode.DOUBLE_PAGE) {
+                                    binding.pdfReaderView.stepPageBy(1)
+                                    return true
+                                }
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                val mode = sessionVm.activeTab()?.displayMode
+                                if (mode == PdfDisplayMode.HORIZONTAL_PAGER || mode == PdfDisplayMode.DOUBLE_PAGE) {
+                                    binding.pdfReaderView.stepPageBy(-1)
+                                    return true
+                                }
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                if (binding.pdfReaderView.scrollByKeyboardFraction(0.25f)) return true
+                            }
+                            android.view.KeyEvent.KEYCODE_DPAD_UP -> {
+                                if (binding.pdfReaderView.scrollByKeyboardFraction(-0.25f)) return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // region External launch forwarding & intent ingestion
@@ -1789,33 +1892,67 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     }
 
-    private fun resolveActionBarHeightPx(): Int {
-        val fallback = (64f * resources.displayMetrics.density).roundToInt()
-        val ta = obtainStyledAttributes(intArrayOf(androidx.appcompat.R.attr.actionBarSize))
-        return try {
-            ta.getDimensionPixelSize(0, fallback)
-        } finally {
-            ta.recycle()
+    /**
+     * Live-syncs responsive chrome dimensions across configuration/window-size changes
+     * (since AndroidManifest declares configChanges="screenSize|screenLayout|smallestScreenSize").
+     */
+    private fun applyResponsiveChromeMetrics() {
+        val barHeight = resources.getDimensionPixelSize(R.dimen.pdf_top_bar_height)
+        val cornerRadius = resources.getDimension(R.dimen.pdf_top_bar_corner_radius)
+        val sideMargin = resources.getDimensionPixelSize(R.dimen.pdf_top_bar_margin_horizontal)
+        val tabHeight = resources.getDimensionPixelSize(R.dimen.pdf_tab_bar_height)
+        val tabMarginTop = resources.getDimensionPixelSize(R.dimen.pdf_tab_bar_margin_top)
+        val isCompact = resources.configuration.screenWidthDp >= 600
+        val btnSize = if (isCompact) (40f * resources.displayMetrics.density).roundToInt()
+        else (48f * resources.displayMetrics.density).roundToInt()
+
+        binding.titlePillCard.radius = cornerRadius
+        binding.searchPillCard.radius = cornerRadius
+        binding.titlePillRow.updateLayoutParams { height = barHeight }
+        binding.searchPillRow.updateLayoutParams { height = barHeight }
+        binding.backButton.updateLayoutParams {
+            width = btnSize
+            height = btnSize
         }
+        binding.titleText.textSize = if (isCompact) 15f else 17f
+        binding.subtitleText.textSize = if (isCompact) 11f else 12f
+        binding.topPillSlot.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            marginStart = sideMargin
+            marginEnd = sideMargin
+        }
+        binding.pdfTabBarRecyclerView.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            height = tabHeight
+            topMargin = tabMarginTop
+        }
+        val itemMarginEndPx = (6f * resources.displayMetrics.density).roundToInt()
+        binding.pdfTabBarRecyclerView.setPaddingRelative(
+            sideMargin,
+            binding.pdfTabBarRecyclerView.paddingTop,
+            (sideMargin - itemMarginEndPx).coerceAtLeast(0),
+            binding.pdfTabBarRecyclerView.paddingBottom
+        )
+        if (::tabAdapter.isInitialized && tabAdapter.itemCount > 0) {
+            tabAdapter.notifyItemRangeChanged(0, tabAdapter.itemCount)
+        }
+        ViewCompat.requestApplyInsets(binding.rootContainer)
     }
 
     /**
-     * Constant combined chrome height (floating top pill + 6dp gap + 36dp pill tab strip).
-     * Used uniformly across docTop, zoomPill, fastScroller, and chrome hide shift so toggling
-     * fullscreen chrome NEVER causes any document shift or page jump.
+     * Constant combined chrome height derived directly from responsive dimens so toggling
+     * fullscreen chrome NEVER causes any document shift or page jump on phone or tablet.
      */
-    private fun resolveTopChromeHeightPx(): Int {
-        val density = resources.displayMetrics.density
-        return resolveActionBarHeightPx() + (42f * density).roundToInt()
-    }
+    private fun resolveTopChromeHeightPx(): Int =
+        resources.getDimensionPixelSize(R.dimen.pdf_top_bar_height) +
+            resources.getDimensionPixelSize(R.dimen.pdf_tab_bar_margin_top) +
+            resources.getDimensionPixelSize(R.dimen.pdf_tab_bar_height)
 
     private fun setupInsets() {
         val density = resources.displayMetrics.density
-        val baseTopPad = (8 * density).roundToInt()
         val baseBottomPad = (16 * density).roundToInt()
         val baseFabSidePad = (16 * density).roundToInt()
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
+            val baseTopPad = resources.getDimensionPixelSize(R.dimen.pdf_top_bar_margin_top)
             val topChromeHeight = resolveTopChromeHeightPx()
             val stableBars = insets.getInsetsIgnoringVisibility(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -2548,6 +2685,7 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
         clearSearchResults()
         binding.searchPillCard.isVisible = false
         binding.titlePillCard.isVisible = true
+        binding.pdfReaderView.requestFocus()
     }
 
     private fun clearSearchResults() {

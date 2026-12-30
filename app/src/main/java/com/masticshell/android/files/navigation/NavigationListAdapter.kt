@@ -10,34 +10,51 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.util.TypedValue
+import android.view.DragEvent
+import android.view.View
 import android.view.ViewGroup
+import android.widget.LinearLayout
 import androidx.annotation.Px
 import androidx.annotation.StyleRes
 import androidx.core.content.res.ResourcesCompat
+import androidx.core.graphics.ColorUtils
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
+import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.shape.MaterialShapeDrawable
 import com.google.android.material.shape.ShapeAppearanceModel
 import com.masticshell.android.files.R
 import com.masticshell.android.files.compat.foregroundCompat
+import com.masticshell.android.files.compat.getDrawableCompat
 import com.masticshell.android.files.compat.obtainStyledAttributesCompat
 import com.masticshell.android.files.compat.setTextAppearanceCompat
 import com.masticshell.android.files.compat.use
 import com.masticshell.android.files.databinding.NavigationDividerItemBinding
 import com.masticshell.android.files.databinding.NavigationItemBinding
+import com.masticshell.android.files.databinding.NavigationSectionHeaderBinding
+import com.masticshell.android.files.databinding.NavigationStorageItemDesktopBinding
+import com.masticshell.android.files.file.asFileSize
+import com.masticshell.android.files.filelist.DesktopDragPayload
+import com.masticshell.android.files.filelist.DesktopInteractionLogic
 import com.masticshell.android.files.ui.AutoMirrorDrawable
 import com.masticshell.android.files.ui.SimpleAdapter
+import com.masticshell.android.files.util.getColorByAttr
 import com.masticshell.android.files.util.getColorStateListByAttr
 import com.masticshell.android.files.util.layoutInflater
 
 class NavigationListAdapter(
     private val listener: NavigationItem.Listener,
-    context: Context
+    context: Context,
+    private val isDesktopSplitLayout: Boolean = false
 ) : SimpleAdapter<NavigationItem?, RecyclerView.ViewHolder>() {
+    private val adapterContext: Context = context
     @SuppressLint("PrivateResource", "RestrictedApi")
     private val viewAttributes = context.obtainStyledAttributesCompat(
         null, com.google.android.material.R.styleable.NavigationView,
@@ -124,6 +141,22 @@ class NavigationListAdapter(
         }
     }
 
+    private val gaugeRadiusPx = 2f * context.resources.displayMetrics.density
+    private val gaugeTrackColor = ColorUtils.setAlphaComponent(
+        context.getColorByAttr(com.google.android.material.R.attr.colorOutlineVariant),
+        110
+    )
+    private val gaugePrimaryColor = context.getColorByAttr(androidx.appcompat.R.attr.colorPrimary)
+    private val gaugeErrorColor = context.getColorByAttr(androidx.appcompat.R.attr.colorError)
+    private val ejectCheckedTint = viewAttributes.itemIconTint?.let { csl ->
+        ColorStateList.valueOf(
+            csl.getColorForState(intArrayOf(android.R.attr.state_checked), csl.defaultColor)
+        )
+    }
+    private val ejectNormalTint = viewAttributes.itemIconTint?.let { csl ->
+        ColorStateList.valueOf(csl.defaultColor)
+    }
+
     // @see com.google.android.material.navigation.NavigationView#createDefaultItemBackground
     private fun createItemShapeDrawable(
         @StyleRes shapeAppearance: Int,
@@ -144,8 +177,113 @@ class NavigationListAdapter(
         )
     }
 
+    private var dragHoveredItemId: Long? = null
+    private var storageStatsByPath: Map<String, StorageSpaceStats> = emptyMap()
+
     fun notifyCheckedChanged() {
         notifyItemRangeChanged(0, itemCount, PAYLOAD_CHECKED_CHANGED)
+    }
+
+    fun updateStorageStats(stats: Map<String, StorageSpaceStats>) {
+        if (storageStatsByPath == stats) return
+        storageStatsByPath = stats
+        if (!isDesktopSplitLayout) return
+        for (i in 0 until itemCount) {
+            if (getItem(i)?.isDesktopStorageCard == true) {
+                notifyItemChanged(i, PAYLOAD_STORAGE_SPACE_CHANGED)
+            }
+        }
+    }
+
+    fun submitDiff(newList: List<NavigationItem?>) {
+        val oldList = list.toList()
+        replaceWithDiff(newList, object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldList.size
+            override fun getNewListSize(): Int = newList.size
+
+            override fun areItemsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val oldItem = oldList[oldPos]
+                val newItem = newList[newPos]
+                if (oldItem == null && newItem == null) {
+                    return oldList.subList(0, oldPos).count { it == null } ==
+                        newList.subList(0, newPos).count { it == null }
+                }
+                return oldItem != null && newItem != null && oldItem.id == newItem.id
+            }
+
+            override fun areContentsTheSame(oldPos: Int, newPos: Int): Boolean {
+                val oldItem = oldList[oldPos]
+                val newItem = newList[newPos]
+                if (oldItem == null && newItem == null) return true
+                if (oldItem == null || newItem == null) return false
+                if (oldItem is SectionHeaderItem && newItem is SectionHeaderItem) {
+                    return oldItem.section == newItem.section &&
+                        oldItem.isCollapsed == newItem.isCollapsed
+                }
+                return oldItem.javaClass == newItem.javaClass &&
+                    oldItem.id == newItem.id &&
+                    oldItem.iconResValue == newItem.iconResValue &&
+                    oldItem.getTitle(adapterContext) == newItem.getTitle(adapterContext) &&
+                    oldItem.dropTargetPath == newItem.dropTargetPath &&
+                    oldItem.isDesktopStorageCard == newItem.isDesktopStorageCard &&
+                    oldItem.isRemovableVolume == newItem.isRemovableVolume &&
+                    oldItem.showStorageGauge == newItem.showStorageGauge &&
+                    oldItem.storageLinuxPath == newItem.storageLinuxPath
+            }
+
+            override fun getChangePayload(oldPos: Int, newPos: Int): Any? {
+                val oldItem = oldList[oldPos]
+                val newItem = newList[newPos]
+                if (oldItem is SectionHeaderItem && newItem is SectionHeaderItem &&
+                    oldItem.isCollapsed != newItem.isCollapsed
+                ) {
+                    return PAYLOAD_SECTION_COLLAPSED
+                }
+                return null
+            }
+        })
+    }
+
+    private fun setDragHoveredItemId(itemId: Long?) {
+        val prev = dragHoveredItemId
+        if (prev == itemId) return
+        dragHoveredItemId = itemId
+        if (prev != null) {
+            val prevIdx = list.indexOfFirst { it?.id == prev }
+            if (prevIdx >= 0) notifyItemChanged(prevIdx, PAYLOAD_CHECKED_CHANGED)
+        }
+        if (itemId != null) {
+            val newIdx = list.indexOfFirst { it?.id == itemId }
+            if (newIdx >= 0) notifyItemChanged(newIdx, PAYLOAD_CHECKED_CHANGED)
+        }
+    }
+
+    private fun applyItemPadding(view: View) {
+        view.updatePaddingRelative(
+            viewAttributes.itemHorizontalPadding,
+            viewAttributes.itemVerticalPadding,
+            viewAttributes.itemHorizontalPadding,
+            viewAttributes.itemVerticalPadding
+        )
+    }
+
+    override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+        super.onViewRecycled(holder)
+        if (holder is ItemHolder && holder.wasDragHovered) {
+            holder.wasDragHovered = false
+            holder.binding.itemLayout.background =
+                viewAttributes.itemBackground?.constantState?.newDrawable()
+            applyItemPadding(holder.binding.itemLayout)
+        } else if (holder is StorageDesktopHolder && holder.wasDragHovered) {
+            holder.wasDragHovered = false
+            holder.binding.storageItemLayout.background =
+                viewAttributes.itemBackground?.constantState?.newDrawable()
+            applyItemPadding(holder.binding.storageItemLayout)
+        } else if (holder is SectionHeaderHolder) {
+            holder.binding.sectionChevronImage.animate().cancel()
+            holder.boundSection = null
+            holder.lastCollapsed = null
+        }
     }
 
     override val hasStableIds: Boolean
@@ -155,7 +293,13 @@ class NavigationListAdapter(
         getItem(position)?.id ?: list.subList(0, position).count { it == null }.toLong()
 
     override fun getItemViewType(position: Int): Int {
-        val viewType = if (getItem(position) != null) ViewType.ITEM else ViewType.DIVIDER
+        val item = getItem(position)
+        val viewType = when {
+            item == null -> ViewType.DIVIDER
+            isDesktopSplitLayout && item is SectionHeaderItem -> ViewType.SECTION_HEADER
+            isDesktopSplitLayout && item.isDesktopStorageCard -> ViewType.STORAGE_DESKTOP
+            else -> ViewType.ITEM
+        }
         return viewType.ordinal
     }
 
@@ -165,14 +309,9 @@ class NavigationListAdapter(
                 ItemHolder(
                     NavigationItemBinding.inflate(parent.context.layoutInflater, parent, false)
                 ).apply {
-                    binding.itemLayout.updatePaddingRelative(
-                        viewAttributes.itemHorizontalPadding,
-                        viewAttributes.itemVerticalPadding,
-                        viewAttributes.itemHorizontalPadding,
-                        viewAttributes.itemVerticalPadding
-                    )
                     binding.itemLayout.background =
                         viewAttributes.itemBackground?.constantState?.newDrawable()
+                    applyItemPadding(binding.itemLayout)
                     binding.itemLayout.foregroundCompat =
                         viewAttributes.itemForeground?.constantState?.newDrawable()
                     binding.iconImage.updateLayoutParams {
@@ -210,6 +349,37 @@ class NavigationListAdapter(
                         viewAttributes.dividerVerticalPadding
                     )
                 }
+            ViewType.SECTION_HEADER ->
+                SectionHeaderHolder(
+                    NavigationSectionHeaderBinding.inflate(
+                        parent.context.layoutInflater, parent, false
+                    )
+                )
+            ViewType.STORAGE_DESKTOP ->
+                StorageDesktopHolder(
+                    NavigationStorageItemDesktopBinding.inflate(
+                        parent.context.layoutInflater, parent, false
+                    )
+                ).apply {
+                    binding.storageItemLayout.background =
+                        viewAttributes.itemBackground?.constantState?.newDrawable()
+                    applyItemPadding(binding.storageItemLayout)
+                    binding.storageItemLayout.foregroundCompat =
+                        viewAttributes.itemForeground?.constantState?.newDrawable()
+                    binding.storageIconImage.imageTintList = viewAttributes.itemIconTint
+                    binding.storageTitleText.setTextColor(viewAttributes.itemTextColor)
+                    binding.storageSubtitleText.setTextColor(viewAttributes.itemSubtitleTextColor)
+                    binding.storageGaugeContainer.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = gaugeRadiusPx
+                        setColor(gaugeTrackColor)
+                    }
+                    binding.storageGaugeFill.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = gaugeRadiusPx
+                        setColor(gaugePrimaryColor)
+                    }
+                }
         }
     }
 
@@ -223,25 +393,243 @@ class NavigationListAdapter(
         payloads: List<Any>
     ) {
         when (ViewType.entries[getItemViewType(position)]) {
-            ViewType.ITEM -> {
-                val item = getItem(position)!!
-                val binding = (holder as ItemHolder).binding
-                binding.itemLayout.isChecked = item.isChecked(listener)
-                if (payloads.isNotEmpty()) {
-                    return
-                }
-                binding.itemLayout.setOnClickListener { item.onClick(listener) }
-                binding.itemLayout.setOnLongClickListener { item.onLongClick(listener) }
-                binding.iconImage.setImageDrawable(item.getIcon(binding.iconImage.context))
-                binding.titleText.text = item.getTitle(binding.titleText.context)
-                binding.subtitleText.text = item.getSubtitle(binding.subtitleText.context)
-            }
+            ViewType.ITEM -> bindStandardItem(holder as ItemHolder, getItem(position)!!, payloads)
             ViewType.DIVIDER -> {}
+            ViewType.SECTION_HEADER -> bindSectionHeader(
+                holder as SectionHeaderHolder,
+                getItem(position) as SectionHeaderItem,
+                payloads
+            )
+            ViewType.STORAGE_DESKTOP -> bindStorageDesktopItem(
+                holder as StorageDesktopHolder,
+                getItem(position)!!,
+                payloads
+            )
+        }
+    }
+
+    private fun bindSectionHeader(
+        holder: SectionHeaderHolder,
+        item: SectionHeaderItem,
+        payloads: List<Any>
+    ) {
+        val binding = holder.binding
+        val isRtl = binding.root.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val targetRotation = if (item.isCollapsed) (if (isRtl) 90f else -90f) else 0f
+        val shouldAnimate = holder.boundSection == item.section &&
+            holder.lastCollapsed != null &&
+            holder.lastCollapsed != item.isCollapsed
+
+        holder.boundSection = item.section
+        holder.lastCollapsed = item.isCollapsed
+
+        binding.sectionChevronImage.animate().cancel()
+        if (shouldAnimate) {
+            binding.sectionChevronImage.animate()
+                .rotation(targetRotation)
+                .setDuration(180L)
+                .setInterpolator(FastOutSlowInInterpolator())
+                .start()
+        } else {
+            binding.sectionChevronImage.rotation = targetRotation
+        }
+
+        if (payloads.isNotEmpty() && payloads.all { it == PAYLOAD_SECTION_COLLAPSED || it == PAYLOAD_CHECKED_CHANGED }) {
+            return
+        }
+
+        binding.sectionTitleText.text = item.getTitle(binding.sectionTitleText.context)
+        binding.sectionHeaderRoot.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
+            current?.onClick(listener)
+        }
+    }
+
+    private fun bindStorageDesktopItem(
+        holder: StorageDesktopHolder,
+        item: NavigationItem,
+        payloads: List<Any>
+    ) {
+        val binding = holder.binding
+        val isChecked = item.isChecked(listener)
+        binding.storageItemLayout.isChecked = isChecked
+        if (item.isRemovableVolume) {
+            binding.storageEjectButton.imageTintList =
+                if (isChecked) ejectCheckedTint else ejectNormalTint
+        }
+        val isDragHovered = dragHoveredItemId == item.id
+        if (isDragHovered != holder.wasDragHovered) {
+            holder.wasDragHovered = isDragHovered
+            binding.storageItemLayout.background = if (isDragHovered) {
+                binding.storageItemLayout.context.getDrawableCompat(R.drawable.desktop_drop_target_bg)
+            } else {
+                viewAttributes.itemBackground?.constantState?.newDrawable()
+            }
+            applyItemPadding(binding.storageItemLayout)
+        }
+
+        if (payloads.isNotEmpty()) {
+            if (payloads.contains(PAYLOAD_STORAGE_SPACE_CHANGED)) {
+                bindStorageGaugeAndSubtitle(binding, item)
+            }
+            return
+        }
+
+        binding.storageIconImage.setImageDrawable(item.getIcon(binding.storageIconImage.context))
+        binding.storageTitleText.text = item.getTitle(binding.storageTitleText.context)
+        bindStorageGaugeAndSubtitle(binding, item)
+
+        binding.storageEjectButton.isVisible = item.isRemovableVolume
+        if (item.isRemovableVolume) {
+            binding.storageEjectButton.setOnClickListener {
+                listener.onEjectRemovableVolume()
+            }
+        } else {
+            binding.storageEjectButton.setOnClickListener(null)
+        }
+
+        binding.storageItemLayout.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
+            current?.onClick(listener)
+        }
+        binding.storageItemLayout.setOnLongClickListener {
+            val pos = holder.bindingAdapterPosition
+            val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
+            current?.onLongClick(listener) ?: false
+        }
+        attachItemDragListener(binding.storageItemLayout, holder, item)
+    }
+
+    private fun bindStorageGaugeAndSubtitle(
+        binding: NavigationStorageItemDesktopBinding,
+        item: NavigationItem
+    ) {
+        val ctx = binding.root.context
+        val stats = item.storageLinuxPath?.let { storageStatsByPath[it] }
+        if (stats != null && stats.totalBytes > 0L) {
+            val freeStr = stats.freeBytes.asFileSize().formatHumanReadable(ctx)
+            val totalStr = stats.totalBytes.asFileSize().formatHumanReadable(ctx)
+            binding.storageSubtitleText.text =
+                ctx.getString(R.string.navigation_storage_subtitle_format, freeStr, totalStr)
+            binding.storageSubtitleText.isVisible = true
+
+            val fraction = if (item.showStorageGauge) {
+                DesktopInteractionLogic.computeStorageUsageFraction(stats.freeBytes, stats.totalBytes)
+            } else {
+                null
+            }
+            if (fraction != null) {
+                binding.storageGaugeContainer.isVisible = true
+                val clamped = fraction.coerceIn(0f, 1f)
+                (binding.storageGaugeFill.layoutParams as LinearLayout.LayoutParams).weight = clamped
+                (binding.storageGaugeRemainder.layoutParams as LinearLayout.LayoutParams).weight =
+                    (1f - clamped).coerceAtLeast(0f)
+                val fillColor = if (DesktopInteractionLogic.isStorageUsageWarning(clamped)) {
+                    gaugeErrorColor
+                } else {
+                    gaugePrimaryColor
+                }
+                (binding.storageGaugeFill.background as? GradientDrawable)?.setColor(fillColor)
+                binding.storageGaugeFill.requestLayout()
+            } else {
+                binding.storageGaugeContainer.isVisible = false
+            }
+        } else {
+            binding.storageGaugeContainer.isVisible = false
+            binding.storageSubtitleText.isVisible = false
+        }
+    }
+
+    private fun bindStandardItem(
+        itemHolder: ItemHolder,
+        item: NavigationItem,
+        payloads: List<Any>
+    ) {
+        val binding = itemHolder.binding
+        binding.itemLayout.isChecked = item.isChecked(listener)
+        val isDragHovered = dragHoveredItemId == item.id
+        if (isDragHovered != itemHolder.wasDragHovered) {
+            itemHolder.wasDragHovered = isDragHovered
+            binding.itemLayout.background = if (isDragHovered) {
+                binding.itemLayout.context.getDrawableCompat(R.drawable.desktop_drop_target_bg)
+            } else {
+                viewAttributes.itemBackground?.constantState?.newDrawable()
+            }
+            applyItemPadding(binding.itemLayout)
+        }
+        if (payloads.isNotEmpty()) {
+            return
+        }
+        binding.itemLayout.setOnClickListener {
+            val pos = itemHolder.bindingAdapterPosition
+            val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
+            current?.onClick(listener)
+        }
+        binding.itemLayout.setOnLongClickListener {
+            val pos = itemHolder.bindingAdapterPosition
+            val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
+            current?.onLongClick(listener) ?: false
+        }
+        attachItemDragListener(binding.itemLayout, itemHolder, item)
+        binding.iconImage.setImageDrawable(item.getIcon(binding.iconImage.context))
+        binding.titleText.text = item.getTitle(binding.titleText.context)
+        binding.subtitleText.text = item.getSubtitle(binding.subtitleText.context)
+    }
+
+    private fun attachItemDragListener(
+        targetView: View,
+        holder: RecyclerView.ViewHolder,
+        fallbackItem: NavigationItem
+    ) {
+        targetView.setOnDragListener { _, event ->
+            val payload = event.localState as? DesktopDragPayload ?: return@setOnDragListener false
+            if (event.action == DragEvent.ACTION_DRAG_ENDED) {
+                setDragHoveredItemId(null)
+                return@setOnDragListener true
+            }
+            val pos = holder.bindingAdapterPosition
+            val current = (if (pos != RecyclerView.NO_POSITION) getItem(pos) else fallbackItem)
+                ?: return@setOnDragListener false
+            val targetPath = current.dropTargetPath
+            val isTrash = current.isTrashDropTarget
+            if (targetPath == null && !isTrash) return@setOnDragListener false
+            when (event.action) {
+                DragEvent.ACTION_DRAG_STARTED -> true
+                DragEvent.ACTION_DRAG_ENTERED -> {
+                    val acceptable = if (isTrash) {
+                        listener.canAcceptDropOnTrash(payload.files)
+                    } else {
+                        listener.canAcceptDropOnDirectory(payload.files, targetPath!!)
+                    }
+                    if (acceptable) {
+                        setDragHoveredItemId(current.id)
+                    }
+                    true
+                }
+                DragEvent.ACTION_DRAG_EXITED -> {
+                    if (dragHoveredItemId == current.id) setDragHoveredItemId(null)
+                    true
+                }
+                DragEvent.ACTION_DROP -> {
+                    setDragHoveredItemId(null)
+                    if (isTrash) {
+                        listener.onDropFilesOnTrash(payload.files)
+                    } else {
+                        listener.onDropFilesOnDirectory(payload.files, targetPath!!)
+                    }
+                    true
+                }
+                else -> true
+            }
         }
     }
 
     companion object {
         private val PAYLOAD_CHECKED_CHANGED = Any()
+        private val PAYLOAD_SECTION_COLLAPSED = Any()
+        private val PAYLOAD_STORAGE_SPACE_CHANGED = Any()
     }
 
     private class ViewAttributes(
@@ -264,14 +652,30 @@ class NavigationListAdapter(
 
     private enum class ViewType {
         ITEM,
-        DIVIDER
+        DIVIDER,
+        SECTION_HEADER,
+        STORAGE_DESKTOP
     }
 
-    private class ItemHolder(val binding: NavigationItemBinding) : RecyclerView.ViewHolder(
+    private class ItemHolder(
+        val binding: NavigationItemBinding,
+        var wasDragHovered: Boolean = false
+    ) : RecyclerView.ViewHolder(
         binding.root
     )
 
     private class DividerHolder(
         val binding: NavigationDividerItemBinding
+    ) : RecyclerView.ViewHolder(binding.root)
+
+    private class SectionHeaderHolder(
+        val binding: NavigationSectionHeaderBinding,
+        var boundSection: DesktopSidebarSection? = null,
+        var lastCollapsed: Boolean? = null
+    ) : RecyclerView.ViewHolder(binding.root)
+
+    private class StorageDesktopHolder(
+        val binding: NavigationStorageItemDesktopBinding,
+        var wasDragHovered: Boolean = false
     ) : RecyclerView.ViewHolder(binding.root)
 }

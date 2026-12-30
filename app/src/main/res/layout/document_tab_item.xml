@@ -10,13 +10,13 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/tabCard"
     android:layout_width="wrap_content"
-    android:layout_height="34dp"
+    android:layout_height="@dimen/document_tab_item_height"
     android:layout_marginEnd="6dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="@drawable/tv_focus_foreground"
     app:cardBackgroundColor="?colorSurfaceContainerHigh"
-    app:cardCornerRadius="17dp"
+    app:cardCornerRadius="@dimen/document_tab_item_corner_radius"
     app:cardElevation="0dp"
     app:strokeWidth="0dp">
 

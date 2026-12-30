@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="navigation_item_horizontal_padding_material3">12dp</dimen>
+    <dimen name="navigation_item_icon_padding_material3">10dp</dimen>
+    <dimen name="navigation_item_shape_inset_horizontal_material3">8dp</dimen>
+    <dimen name="navigation_item_icon_size_material3">20dp</dimen>
+    <dimen name="navigation_divider_vertical_padding_material3">6dp</dimen>
+    <dimen name="navigation_divider_inset_horizontal_material3">16dp</dimen>
+</resources>

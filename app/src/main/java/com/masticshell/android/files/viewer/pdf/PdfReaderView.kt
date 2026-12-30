@@ -1605,46 +1605,84 @@ class PdfReaderView @JvmOverloads constructor(
         return super.onGenericMotionEvent(event)
     }
 
+    fun zoomByFactor(factor: Float) {
+        if (engine == null || pageDocRects.isEmpty() || width == 0 || height == 0) return
+        animateZoomTo((zoom * factor).coerceIn(minZoom, maxZoom), width * 0.5f, height * 0.5f)
+    }
+
+    fun resetZoomToFit() {
+        if (engine == null || pageDocRects.isEmpty() || width == 0 || height == 0) return
+        animateZoomTo(PdfViewportMath.FIT_ZOOM, width * 0.5f, height * 0.5f)
+    }
+
+    fun stepPageBy(delta: Int): Boolean {
+        val eng = engine ?: return false
+        if (pageDocRects.isEmpty() || eng.pageCount <= 0) return false
+        if (displayMode == PdfDisplayMode.DOUBLE_PAGE && spreads.isNotEmpty()) {
+            val curSpread = spreadIndexForPage(currentPageIndex)
+            val nextSpread = (curSpread + delta).coerceIn(0, spreads.lastIndex)
+            if (nextSpread == curSpread) return false
+            val targetPage = spreads[nextSpread].firstOrNull() ?: return false
+            jumpToPage(targetPage, notifyUserScroll = true)
+            return true
+        }
+        val next = (currentPageIndex + delta).coerceIn(0, eng.pageCount - 1)
+        if (next == currentPageIndex) return false
+        jumpToPage(next, notifyUserScroll = true)
+        return true
+    }
+
+    fun scrollByKeyboardFraction(fractionY: Float): Boolean {
+        if (engine == null || pageDocRects.isEmpty() || width == 0 || height == 0) return false
+        scrollYf += height * fractionY
+        clampScroll()
+        updateCurrentPage(fromUserScroll = true)
+        requestVisiblePages()
+        scheduleTileRender(debounceMs = 80L)
+        invalidate()
+        return true
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         val eng = engine ?: return super.onKeyDown(keyCode, event)
         if (pageDocRects.isEmpty() || width == 0 || height == 0) return super.onKeyDown(keyCode, event)
         return when (keyCode) {
             KeyEvent.KEYCODE_PAGE_DOWN -> {
-                jumpToPage((currentPageIndex + 1).coerceAtMost(eng.pageCount - 1), notifyUserScroll = true)
+                stepPageBy(1)
                 true
             }
             KeyEvent.KEYCODE_PAGE_UP -> {
-                jumpToPage((currentPageIndex - 1).coerceAtLeast(0), notifyUserScroll = true)
+                stepPageBy(-1)
                 true
             }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                scrollYf += height * 0.25f
-                clampScroll()
-                updateCurrentPage(fromUserScroll = true)
-                requestVisiblePages()
-                scheduleTileRender(debounceMs = 80L)
-                invalidate()
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (displayMode == PdfDisplayMode.HORIZONTAL_PAGER || displayMode == PdfDisplayMode.DOUBLE_PAGE) {
+                    stepPageBy(1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (displayMode == PdfDisplayMode.HORIZONTAL_PAGER || displayMode == PdfDisplayMode.DOUBLE_PAGE) {
+                    stepPageBy(-1)
+                    true
+                } else {
+                    super.onKeyDown(keyCode, event)
+                }
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> scrollByKeyboardFraction(0.25f)
+            KeyEvent.KEYCODE_DPAD_UP -> scrollByKeyboardFraction(-0.25f)
+            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> {
+                zoomByFactor(1.25f)
                 true
             }
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                scrollYf -= height * 0.25f
-                clampScroll()
-                updateCurrentPage(fromUserScroll = true)
-                requestVisiblePages()
-                scheduleTileRender(debounceMs = 80L)
-                invalidate()
+            KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> {
+                zoomByFactor(0.8f)
                 true
             }
-            KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS -> {
-                animateZoomTo((zoom * 1.25f).coerceIn(minZoom, maxZoom), width * 0.5f, height * 0.5f)
-                true
-            }
-            KeyEvent.KEYCODE_MINUS -> {
-                animateZoomTo((zoom / 1.25f).coerceIn(minZoom, maxZoom), width * 0.5f, height * 0.5f)
-                true
-            }
-            KeyEvent.KEYCODE_0 -> {
-                animateZoomTo(PdfViewportMath.FIT_ZOOM, width * 0.5f, height * 0.5f)
+            KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> {
+                resetZoomToFit()
                 true
             }
             else -> super.onKeyDown(keyCode, event)

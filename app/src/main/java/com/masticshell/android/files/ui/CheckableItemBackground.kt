@@ -8,6 +8,7 @@ package com.masticshell.android.files.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
@@ -23,13 +24,39 @@ import com.masticshell.android.files.util.shortAnimTime
 import com.masticshell.android.files.util.withModulatedAlpha
 
 object CheckableItemBackground {
+    private class NoPaddingInsetDrawable(
+        drawable: Drawable,
+        insetLeft: Int,
+        insetTop: Int,
+        insetRight: Int,
+        insetBottom: Int
+    ) : InsetDrawable(drawable, insetLeft, insetTop, insetRight, insetBottom) {
+        override fun getPadding(padding: Rect): Boolean = false
+    }
+
+    private fun wrapInset(
+        drawable: Drawable,
+        insetH: Int,
+        insetV: Int,
+        applyPadding: Boolean
+    ): Drawable = if (insetH > 0 || insetV > 0) {
+        if (applyPadding) {
+            InsetDrawable(drawable, insetH, insetV, insetH, insetV)
+        } else {
+            NoPaddingInsetDrawable(drawable, insetH, insetV, insetH, insetV)
+        }
+    } else {
+        drawable
+    }
+
     @SuppressLint("RestrictedApi")
     fun create(
         @Dimension(unit = Dimension.DP) insetDp: Float,
         @Dimension(unit = Dimension.DP) cornerSizeDp: Float,
         context: Context,
         @Dimension(unit = Dimension.DP) horizontalInsetDp: Float = insetDp,
-        tonalDefaultBackground: Boolean = false
+        tonalDefaultBackground: Boolean = false,
+        applyPadding: Boolean = true
     ): Drawable =
         AnimatedStateListDrawableCompat().apply {
             val shortAnimTime = context.shortAnimTime
@@ -48,12 +75,25 @@ object CheckableItemBackground {
                 cornerRadius = radius
                 setColor(checkedColor)
             }
-            val checkedDrawable: Drawable = if (insetH > 0 || insetV > 0) {
-                InsetDrawable(checkedShape, insetH, insetV, insetH, insetV)
+            addState(
+                intArrayOf(android.R.attr.state_checked),
+                wrapInset(checkedShape, insetH, insetV, applyPadding)
+            )
+            val hoveredColor = if (context.isMaterial3Theme) {
+                context.getColorByAttr(com.google.android.material.R.attr.colorOnSurface)
+                    .asColor().withModulatedAlpha(0.08f).value
             } else {
-                checkedShape
+                context.getColorByAttr(android.R.attr.textColorPrimary)
+                    .asColor().withModulatedAlpha(0.06f).value
             }
-            addState(intArrayOf(android.R.attr.state_checked), checkedDrawable)
+            val hoveredShape = GradientDrawable().apply {
+                cornerRadius = radius
+                setColor(hoveredColor)
+            }
+            addState(
+                intArrayOf(android.R.attr.state_hovered),
+                wrapInset(hoveredShape, insetH, insetV, applyPadding)
+            )
             val defaultDrawable: Drawable = if (tonalDefaultBackground && context.isMaterial3Theme) {
                 val baseShape = GradientDrawable().apply {
                     cornerRadius = radius
@@ -63,11 +103,7 @@ object CheckableItemBackground {
                         )
                     )
                 }
-                if (insetH > 0 || insetV > 0) {
-                    InsetDrawable(baseShape, insetH, insetV, insetH, insetV)
-                } else {
-                    baseShape
-                }
+                wrapInset(baseShape, insetH, insetV, applyPadding)
             } else {
                 ColorDrawable(Color.TRANSPARENT)
             }

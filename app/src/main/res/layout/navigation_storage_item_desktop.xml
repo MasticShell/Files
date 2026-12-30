@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.masticshell.android.files.ui.CheckableForegroundLinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/storageItemLayout"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:clickable="true"
+    android:focusable="true"
+    android:gravity="center_vertical"
+    android:minHeight="48dp"
+    android:orientation="horizontal">
+
+    <ImageView
+        android:id="@+id/storageIconImage"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
+        android:layout_gravity="top"
+        android:layout_marginTop="2dp"
+        android:duplicateParentState="true"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:id="@+id/storageTextColumn"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/storageTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/storageGaugeContainer"
+            android:layout_width="match_parent"
+            android:layout_height="3.5dp"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal"
+            android:visibility="gone"
+            android:weightSum="1">
+
+            <View
+                android:id="@+id/storageGaugeFill"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="0" />
+
+            <View
+                android:id="@+id/storageGaugeRemainder"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/storageSubtitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:duplicateParentState="true"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textSize="10.8sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/storageEjectButton"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:layout_marginStart="4dp"
+        android:background="?selectableItemBackgroundBorderless"
+        android:contentDescription="@string/volume_eject"
+        android:focusable="false"
+        android:padding="7dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/ic_eject_white_24dp"
+        android:visibility="gone"
+        app:tint="?colorOnSurfaceVariant" />
+</com.masticshell.android.files.ui.CheckableForegroundLinearLayout>

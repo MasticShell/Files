@@ -9,6 +9,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
 import androidx.fragment.app.commitNow
 import androidx.lifecycle.lifecycleScope
@@ -90,6 +91,13 @@ open class TextEditorActivity : AppActivity() {
             DocumentTaskRouter.unregisterMainLiveWindow(taskId)
         }
         super.onDestroy()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (this::fragment.isInitialized && fragment.handleDesktopKeyEvent(event)) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onSupportNavigateUp(): Boolean {

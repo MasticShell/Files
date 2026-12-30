@@ -12,7 +12,20 @@ import android.os.storage.StorageVolume
 import androidx.annotation.DrawableRes
 import java8.nio.file.Path
 import com.masticshell.android.files.compat.getDrawableCompat
+import com.masticshell.android.files.file.FileItem
 import com.masticshell.android.files.filelist.ExplorerDestination
+
+enum class DesktopSidebarSection {
+    TOP,
+    FOLDERS,
+    STORAGES,
+    NETWORK
+}
+
+data class StorageSpaceStats(
+    val freeBytes: Long,
+    val totalBytes: Long
+)
 
 abstract class NavigationItem {
     abstract val id: Long
@@ -21,6 +34,9 @@ abstract class NavigationItem {
 
     @get:DrawableRes
     protected abstract val iconRes: Int?
+
+    internal val iconResValue: Int?
+        get() = iconRes
 
     abstract fun getTitle(context: Context): String
 
@@ -32,9 +48,24 @@ abstract class NavigationItem {
 
     open fun onLongClick(listener: Listener): Boolean = false
 
+    open val dropTargetPath: Path? get() = null
+
+    open val isTrashDropTarget: Boolean get() = false
+
+    open val desktopSection: DesktopSidebarSection? get() = null
+
+    open val storageLinuxPath: String? get() = null
+
+    open val isRemovableVolume: Boolean get() = false
+
+    open val showStorageGauge: Boolean get() = false
+
+    open val isDesktopStorageCard: Boolean get() = false
+
     interface Listener {
         val currentPath: Path
         val currentDestination: ExplorerDestination
+        val isPickMode: Boolean get() = false
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun navigateToHome()
@@ -42,6 +73,13 @@ abstract class NavigationItem {
         fun navigateToTrash()
         fun launchIntent(intent: Intent)
         fun onRemovableVolumeLongClick(volume: StorageVolume) {}
+        fun onEjectRemovableVolume() {}
+        fun onToggleDesktopSection(section: DesktopSidebarSection) {}
         fun closeNavigationDrawer()
+        fun toggleDesktopSidebar() {}
+        fun canAcceptDropOnDirectory(files: List<FileItem>, targetPath: Path): Boolean = false
+        fun canAcceptDropOnTrash(files: List<FileItem>): Boolean = false
+        fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {}
+        fun onDropFilesOnTrash(files: List<FileItem>) {}
     }
 }

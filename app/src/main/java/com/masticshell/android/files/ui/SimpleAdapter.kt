@@ -5,6 +5,7 @@
 
 package com.masticshell.android.files.ui
 
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
 abstract class SimpleAdapter<T, VH : RecyclerView.ViewHolder> : RecyclerView.Adapter<VH>() {
@@ -28,6 +29,13 @@ abstract class SimpleAdapter<T, VH : RecyclerView.ViewHolder> : RecyclerView.Ada
         _list.clear()
         _list.addAll(collection)
         notifyDataSetChanged()
+    }
+
+    protected fun replaceWithDiff(newList: List<T>, callback: DiffUtil.Callback) {
+        val result = DiffUtil.calculateDiff(callback)
+        _list.clear()
+        _list.addAll(newList)
+        result.dispatchUpdatesTo(this)
     }
 
     fun add(position: Int, item: T) {

@@ -17,6 +17,7 @@ import com.masticshell.android.files.filelist.FileSortOptions.By
 import com.masticshell.android.files.filelist.FileSortOptions.Order
 import com.masticshell.android.files.provider.archive.archiveRefresh
 import com.masticshell.android.files.provider.archive.isArchivePath
+import com.masticshell.android.files.settings.Settings
 import com.masticshell.android.files.util.CloseableLiveData
 import com.masticshell.android.files.util.Loading
 import com.masticshell.android.files.util.Stateful
@@ -76,6 +77,169 @@ class FileListViewModel : ViewModel() {
     val tabsLiveData: LiveData<List<ExplorerTab>> = _tabsLiveData
     private val _activeTabIndexLiveData = MutableLiveData(0)
     val activeTabIndexLiveData: LiveData<Int> = _activeTabIndexLiveData
+
+    // Single source of truth for w720dp desktop sidebar open state (session-scoped, open by default).
+    private val _isDesktopSidebarOpenLiveData = MutableLiveData(true)
+    val isDesktopSidebarOpenLiveData: LiveData<Boolean> = _isDesktopSidebarOpenLiveData
+    val isDesktopSidebarOpen: Boolean
+        get() = _isDesktopSidebarOpenLiveData.value ?: true
+
+    fun setDesktopSidebarOpen(open: Boolean) {
+        if (_isDesktopSidebarOpenLiveData.value != open) {
+            _isDesktopSidebarOpenLiveData.value = open
+        }
+    }
+
+    fun toggleDesktopSidebar() {
+        setDesktopSidebarOpen(!isDesktopSidebarOpen)
+    }
+
+    var isNavigatingHistory: Boolean = false
+        private set
+    var pendingHistoryScrollState: Parcelable? = null
+
+    val activeTabId: Long?
+        get() = activeTabOrNull()?.id
+
+    val canGoBackInHistory: Boolean
+        get() = activeTabOrNull()?.history?.canGoBack == true
+
+    val canGoForwardInHistory: Boolean
+        get() = activeTabOrNull()?.history?.canGoForward == true
+
+    fun peekHistoryBackDestination(): ExplorerDestination? =
+        activeTabOrNull()?.history?.peekBack()?.destination
+
+    fun peekHistoryForwardDestination(): ExplorerDestination? =
+        activeTabOrNull()?.history?.peekForward()?.destination
+
+    fun recordCurrentInHistory(title: String, scrollStateToSaveOnPrevious: Parcelable? = null) {
+        if (isSwitchingTab || isNavigatingHistory) return
+        pendingHistoryScrollState = null
+        val active = activeTabOrNull() ?: return
+        val prevId = active.history.current?.id
+        if (prevId != null && scrollStateToSaveOnPrevious != null) {
+            active.historyScrollStates[prevId] = scrollStateToSaveOnPrevious
+        }
+        val dest = destination
+        val livePath = if (dest == ExplorerDestination.DIRECTORY) trailLiveData.currentTrailData?.currentPath else null
+        val pathKey = livePath?.toUri()?.toString()
+        active.history.push(dest, pathKey, livePath, title)
+        val validIds = active.history.allEntryIds()
+        active.historyScrollStates.keys.retainAll(validIds)
+        publishTabs()
+    }
+
+    fun peekHistoryBackMatches(dest: ExplorerDestination, path: Path?): Boolean {
+        val prev = activeTabOrNull()?.history?.peekBack() ?: return false
+        val pathKey = if (dest == ExplorerDestination.DIRECTORY) path?.toUri()?.toString() else null
+        return prev.destination == dest && prev.pathKey == pathKey
+    }
+
+    fun syncHistoryBackIfMatches(dest: ExplorerDestination, path: Path?): Boolean {
+        val active = activeTabOrNull() ?: return false
+        val pathKey = if (dest == ExplorerDestination.DIRECTORY) path?.toUri()?.toString() else null
+        val synced = active.history.syncBackIfMatches(dest, pathKey)
+        if (synced) publishTabs()
+        return synced
+    }
+
+    fun setDestinationSilentlyFromHistory(dest: ExplorerDestination) {
+        isNavigatingHistory = true
+        try {
+            setDestination(
+                dest,
+                canReturnHomeOnBack = dest != ExplorerDestination.HOME,
+                entryTrailIndex = -1,
+                clearReturnDestination = true,
+                returnToCallerOnBack = false
+            )
+        } finally {
+            isNavigatingHistory = false
+        }
+    }
+
+    fun navigateHistoryBack(currentScrollState: Parcelable?): TabNavigationHistory.HistoryEntry<Path>? =
+        stepHistory(forward = false, currentScrollState = currentScrollState)
+
+    fun navigateHistoryForward(currentScrollState: Parcelable?): TabNavigationHistory.HistoryEntry<Path>? =
+        stepHistory(forward = true, currentScrollState = currentScrollState)
+
+    private fun stepHistory(
+        forward: Boolean,
+        currentScrollState: Parcelable?
+    ): TabNavigationHistory.HistoryEntry<Path>? {
+        val active = activeTabOrNull() ?: return null
+        val curId = active.history.current?.id
+        if (curId != null && currentScrollState != null) {
+            active.historyScrollStates[curId] = currentScrollState
+        }
+        val target = if (forward) active.history.goForward() else active.history.goBack()
+        target ?: return null
+        pendingHistoryScrollState = when (target.destination) {
+            ExplorerDestination.DIRECTORY,
+            ExplorerDestination.RECENTS,
+            ExplorerDestination.FAVORITES -> active.historyScrollStates[target.id]
+            else -> null
+        }
+        isNavigatingHistory = true
+        try {
+            if (target.destination == ExplorerDestination.DIRECTORY && target.payload != null) {
+                trailLiveData.resetTo(target.payload)
+                trailLiveData.currentTrailData?.let { active.trailData = it }
+            }
+            active.destination = target.destination
+            active.title = target.displayTitle
+            if (_destinationLiveData.value != target.destination) {
+                _destinationLiveData.value = target.destination
+            }
+        } finally {
+            isNavigatingHistory = false
+        }
+        publishTabs()
+        return target
+    }
+
+    fun duplicateTab(index: Int, currentScrollState: Parcelable?): Boolean {
+        if (tabs.size >= MAX_TABS || index !in tabs.indices) return false
+        snapshotActiveTab(currentScrollState)
+        val src = tabs[index]
+        val clonedTrail = TrailData.of(src.trailData.currentPath)
+        val dup = ExplorerTab(
+            id = nextTabId++,
+            destination = src.destination,
+            trailData = clonedTrail,
+            title = src.title,
+            scrollState = src.scrollState,
+            canReturnHomeOnBack = src.canReturnHomeOnBack,
+            entryTrailIndex = -1,
+            returnDestination = src.returnDestination,
+            returnToCallerOnBack = false,
+            history = src.history.copy(),
+            historyScrollStates = src.historyScrollStates.toMutableMap()
+        )
+        tabs.add(index + 1, dup)
+        activateTab(index + 1, dup)
+        return true
+    }
+
+    fun closeOtherTabs(keepIndex: Int, currentScrollState: Parcelable?): Parcelable? {
+        if (tabs.size <= 1 || keepIndex !in tabs.indices) return null
+        val wasKeepActive = keepIndex == activeTabIndex
+        if (!wasKeepActive) {
+            snapshotActiveTab(currentScrollState)
+        }
+        val keep = tabs[keepIndex]
+        tabs.clear()
+        tabs += keep
+        if (!wasKeepActive) {
+            activateTab(0, keep)
+            return keep.scrollState
+        }
+        _activeTabIndexLiveData.value = 0
+        publishTabs()
+        return null
+    }
 
     var isSwitchingTab: Boolean = false
         private set
@@ -154,7 +318,7 @@ class FileListViewModel : ViewModel() {
         val trail = trailLiveData.currentTrailData ?: TrailData.of(initialPath).also {
             trailLiveData.setTrailData(it)
         }
-        tabs += ExplorerTab(
+        val tab = ExplorerTab(
             id = nextTabId++,
             destination = initialDestination,
             trailData = trail,
@@ -163,6 +327,9 @@ class FileListViewModel : ViewModel() {
             entryTrailIndex = entryTrailIndex,
             returnToCallerOnBack = returnToCallerOnBack
         )
+        val initPath = if (initialDestination == ExplorerDestination.DIRECTORY) initialPath else null
+        tab.history.push(initialDestination, initPath?.toUri()?.toString(), initPath, title)
+        tabs += tab
         _activeTabIndexLiveData.value = 0
         _destinationLiveData.value = initialDestination
         publishTabs()
@@ -185,6 +352,8 @@ class FileListViewModel : ViewModel() {
             title = title,
             canReturnHomeOnBack = canReturnHome
         )
+        val initPath = if (destination == ExplorerDestination.DIRECTORY) path else null
+        newTab.history.push(destination, initPath?.toUri()?.toString(), initPath, title)
         tabs += newTab
         activateTab(tabs.lastIndex, newTab)
         return true
@@ -220,6 +389,12 @@ class FileListViewModel : ViewModel() {
     private fun activateTab(index: Int, target: ExplorerTab) {
         val targetDestination = target.destination
         val targetTrail = target.trailData
+        pendingHistoryScrollState = when (targetDestination) {
+            ExplorerDestination.DIRECTORY,
+            ExplorerDestination.RECENTS,
+            ExplorerDestination.FAVORITES -> target.scrollState
+            else -> null
+        }
         isSwitchingTab = true
         try {
             _activeTabIndexLiveData.value = index
@@ -376,7 +551,7 @@ class FileListViewModel : ViewModel() {
     private val _viewTypeLiveData = FileViewTypeLiveData(currentPathLiveData)
     val viewTypeLiveData: LiveData<FileViewType> = _viewTypeLiveData
     var viewType: FileViewType
-        get() = _viewTypeLiveData.valueCompat
+        get() = _viewTypeLiveData.value ?: Settings.FILE_LIST_VIEW_TYPE.valueCompat
         set(value) {
             _viewTypeLiveData.putValue(value)
         }
@@ -384,7 +559,7 @@ class FileListViewModel : ViewModel() {
     private val _sortOptionsLiveData = FileSortOptionsLiveData(currentPathLiveData)
     val sortOptionsLiveData: LiveData<FileSortOptions> = _sortOptionsLiveData
     val sortOptions: FileSortOptions
-        get() = _sortOptionsLiveData.valueCompat
+        get() = _sortOptionsLiveData.value ?: Settings.FILE_LIST_SORT_OPTIONS.valueCompat
 
     fun setSortBy(by: By) = _sortOptionsLiveData.putBy(by)
 
@@ -398,7 +573,7 @@ class FileListViewModel : ViewModel() {
     val viewSortPathSpecificLiveData: LiveData<Boolean>
         get() = _viewSortPathSpecificLiveData
     var isViewSortPathSpecific: Boolean
-        get() = _viewSortPathSpecificLiveData.valueCompat
+        get() = _viewSortPathSpecificLiveData.value ?: false
         set(value) {
             _viewSortPathSpecificLiveData.putValue(value)
         }

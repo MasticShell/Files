@@ -7,7 +7,6 @@ package com.masticshell.android.files.extras
 
 import android.os.Bundle
 import android.os.Environment
-import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -19,11 +18,8 @@ import com.masticshell.android.files.analyzer.StorageAnalyzerActivity
 import com.masticshell.android.files.databinding.ExtraFeaturesFragmentBinding
 import com.masticshell.android.files.file.JavaFile
 import com.masticshell.android.files.file.asFileSize
-import com.masticshell.android.files.filelist.ExplorerDestination
-import com.masticshell.android.files.filelist.FileListActivity
 import com.masticshell.android.files.ftpserver.FtpServerActivity
 import com.masticshell.android.files.ftpserver.FtpServerService
-import com.masticshell.android.files.trash.TrashManager
 import com.masticshell.android.files.util.createIntent
 import com.masticshell.android.files.util.getColorByAttr
 import com.masticshell.android.files.util.startActivitySafe
@@ -53,10 +49,6 @@ class ExtraFeaturesFragment : Fragment() {
         binding.ftpServerCard.setOnClickListener {
             startActivitySafe(FtpServerActivity::class.createIntent())
         }
-        binding.trashCard.setOnClickListener {
-            startActivitySafe(FileListActivity.createDestinationIntent(ExplorerDestination.TRASH))
-            activity.finish()
-        }
 
         FtpServerService.stateLiveData.observe(viewLifecycleOwner) { state ->
             val running = state == FtpServerService.State.RUNNING ||
@@ -78,18 +70,11 @@ class ExtraFeaturesFragment : Fragment() {
                 )
             )
         }
-
-        TrashManager.ensureLoaded(requireContext().applicationContext)
-        TrashManager.entriesLiveData.observe(viewLifecycleOwner) { entries ->
-            updateTrashSummary(entries.size, entries.sumOf { it.sizeBytes.coerceAtLeast(0L) })
-        }
     }
 
     override fun onResume() {
         super.onResume()
         updateStorageSummary()
-        val (count, size) = TrashManager.getSummary(requireContext().applicationContext)
-        updateTrashSummary(count, size)
     }
 
     private fun updateStorageSummary() {
@@ -105,15 +90,6 @@ class ExtraFeaturesFragment : Fragment() {
                 getString(R.string.home_storage_subtitle_format, freeStr, totalStr)
         } else {
             binding.storageAnalyzerSubtitle.setText(R.string.extra_features_storage_analyzer_summary)
-        }
-    }
-
-    private fun updateTrashSummary(count: Int, totalSizeBytes: Long) {
-        binding.trashSubtitle.text = if (count == 0) {
-            getString(R.string.home_trash_empty_subtitle)
-        } else {
-            val sizeStr = totalSizeBytes.asFileSize().formatHumanReadable(requireContext())
-            resources.getQuantityString(R.plurals.home_trash_subtitle_format, count, count, sizeStr)
         }
     }
 

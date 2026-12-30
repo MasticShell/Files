@@ -30,19 +30,22 @@ class FileSortOptionsLiveData(pathLiveData: LiveData<Path>) : MediatorLiveData<F
     }
 
     fun putBy(by: By) {
-        putValue(valueCompat.copy(by = by))
+        val current = value ?: Settings.FILE_LIST_SORT_OPTIONS.valueCompat
+        putValue(current.copy(by = by))
     }
 
     fun putOrder(order: Order) {
-        putValue(valueCompat.copy(order = order))
+        val current = value ?: Settings.FILE_LIST_SORT_OPTIONS.valueCompat
+        putValue(current.copy(order = order))
     }
 
     fun putIsDirectoriesFirst(isDirectoriesFirst: Boolean) {
-        putValue(valueCompat.copy(isDirectoriesFirst = isDirectoriesFirst))
+        val current = value ?: Settings.FILE_LIST_SORT_OPTIONS.valueCompat
+        putValue(current.copy(isDirectoriesFirst = isDirectoriesFirst))
     }
 
     private fun putValue(value: FileSortOptions) {
-        if (pathSortOptionsLiveData.value != null) {
+        if (this::pathSortOptionsLiveData.isInitialized && pathSortOptionsLiveData.value != null) {
             pathSortOptionsLiveData.putValue(value)
         } else {
             Settings.FILE_LIST_SORT_OPTIONS.putValue(value)

@@ -123,6 +123,19 @@ object TrashManager {
 
     fun canTrash(file: FileItem): Boolean = canTrash(file.path)
 
+    /**
+     * Zero-I/O structural check suitable for high-frequency drag-hover validation on the UI thread.
+     * Actual trash execution still validates live existence and permissions via [canTrash].
+     */
+    fun isTrashablePathFast(path: Path): Boolean {
+        if (!path.isLinuxPath || path.fileSystem.isReadOnly) return false
+        val raw = path.toString()
+        if (isInsideTrash(raw)) return false
+        val absPath = File(raw).absolutePath
+        val volRoot = resolveVolumeRoot(absPath) ?: return false
+        return absPath != volRoot
+    }
+
     fun canTrash(path: Path): Boolean {
         if (!path.isLinuxPath) return false
         val raw = path.toString()

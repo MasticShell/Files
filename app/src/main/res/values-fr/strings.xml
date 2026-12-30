@@ -1094,4 +1094,57 @@
     <string name="session_restore_pill_message">Restaurer %1$d onglets précédents ?</string>
     <string name="session_restore_action">Restaurer</string>
     <string name="session_restore_dismiss">Ignorer</string>
+
+    <!-- v2.0.0 : Interface Tablette / Chromebook / Bureau MD3 -->
+    <string name="desktop_toggle_sidebar">Afficher ou masquer le panneau latéral</string>
+    <string name="desktop_nav_back">Précédent</string>
+    <string name="desktop_nav_forward">Suivant</string>
+    <string name="desktop_edit_path">Modifier l’emplacement</string>
+    <string name="desktop_path_hint">Saisir un chemin…</string>
+    <string name="desktop_path_not_found">Chemin introuvable</string>
+    <string name="desktop_toggle_view_grid">Passer en vue grille</string>
+    <string name="desktop_toggle_view_list">Passer en vue liste</string>
+    <string name="desktop_col_name">Nom</string>
+    <string name="desktop_col_size">Taille</string>
+    <string name="desktop_col_modified">Modifié</string>
+    <string name="desktop_col_type">Type</string>
+    <string name="desktop_tab_duplicate">Dupliquer l’onglet</string>
+    <string name="desktop_tab_close">Fermer cet onglet</string>
+    <string name="desktop_tab_close_others">Fermer les autres onglets</string>
+    <plurals name="desktop_status_items_count">
+        <item quantity="one">%1$d élément</item>
+        <item quantity="other">%1$d éléments</item>
+    </plurals>
+    <string name="desktop_status_selected_only">%1$d sélectionné(s)</string>
+    <string name="desktop_status_archive_readonly">Archive (lecture seule)</string>
+    <plurals name="desktop_status_search_results">
+        <item quantity="one">%1$d résultat</item>
+        <item quantity="other">%1$d résultats</item>
+    </plurals>
+    <string name="desktop_history_target_unavailable">Cet emplacement n’est plus accessible</string>
+    <string name="desktop_drop_trash_local_only">La corbeille n’est disponible que pour le stockage local</string>
+    <string name="desktop_drop_readonly">Impossible de déposer dans un dossier en lecture seule</string>
+    <string name="desktop_drop_invalid">Impossible de déplacer un dossier dans lui-même</string>
+    <string name="desktop_drag_items_count">%1$d éléments</string>
+    <string name="desktop_type_folder">Dossier</string>
+    <string name="desktop_type_pdf">Document PDF</string>
+    <string name="desktop_type_image">Image</string>
+    <string name="desktop_type_video">Vidéo</string>
+    <string name="desktop_type_audio">Audio</string>
+    <string name="desktop_type_archive">Archive</string>
+    <string name="desktop_type_text">Texte</string>
+    <string name="desktop_type_apk">Application APK</string>
+    <string name="desktop_type_file">Fichier</string>
+    <string name="desktop_context_open">Ouvrir</string>
+    <string name="desktop_context_new_folder">Nouveau dossier</string>
+    <string name="desktop_context_new_file">Nouveau fichier</string>
+    <string name="desktop_context_paste">Coller</string>
+    <string name="desktop_context_refresh">Actualiser</string>
+    <string name="desktop_context_select_all">Tout sélectionner</string>
+    <string name="desktop_sidebar_section_folders">Dossiers</string>
+    <string name="desktop_sidebar_section_storages">Stockages</string>
+    <string name="desktop_sidebar_section_network">Réseau</string>
+    <string name="desktop_clear_clipboard">Vider le presse-papiers</string>
+    <string name="desktop_clear_selection">Effacer la sélection</string>
+    <string name="desktop_status_free_compact">%1$s libres</string>
 </resources>
