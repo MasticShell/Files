@@ -31,10 +31,23 @@ class DesktopTabStripLayout @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     private val visualGapPx = (5f * density).roundToInt()
-    private val minTabWidthPx = (112f * density).roundToInt()
-    private val maxTabWidthPx = (188f * density).roundToInt()
+    private val defaultMinTabWidthPx = (112f * density).roundToInt()
+    private val defaultMaxTabWidthPx = (188f * density).roundToInt()
+    private val compactMinTabWidthPx = (80f * density).roundToInt()
+    private val compactMaxTabWidthPx = (148f * density).roundToInt()
+    private var minTabWidthPx = defaultMinTabWidthPx
+    private var maxTabWidthPx = defaultMaxTabWidthPx
     private val touchExpandStartPx = (2f * density).roundToInt()
     private val touchExpandEndPx = (8f * density).roundToInt()
+
+    fun setCompactTabMode(compact: Boolean) {
+        val nextMin = if (compact) compactMinTabWidthPx else defaultMinTabWidthPx
+        val nextMax = if (compact) compactMaxTabWidthPx else defaultMaxTabWidthPx
+        if (minTabWidthPx == nextMin && maxTabWidthPx == nextMax) return
+        minTabWidthPx = nextMin
+        maxTabWidthPx = nextMax
+        requestLayout()
+    }
 
     private val addButtonHitRect = Rect()
     private val lastDelegatedRect = Rect()

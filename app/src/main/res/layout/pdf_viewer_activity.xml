@@ -785,7 +785,7 @@
                 android:layout_height="24dp"
                 android:layout_gravity="center"
                 android:importantForAccessibility="no"
-                android:src="@drawable/add_icon_white_24dp"
+                android:src="@drawable/ic_pdf_tools_24dp"
                 app:tint="?colorOnPrimaryContainer" />
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>

@@ -13,6 +13,7 @@ import androidx.annotation.DrawableRes
 import java8.nio.file.Path
 import com.masticshell.android.files.compat.getDrawableCompat
 import com.masticshell.android.files.file.FileItem
+import com.masticshell.android.files.filelist.DesktopDragPayload
 import com.masticshell.android.files.filelist.ExplorerDestination
 
 enum class DesktopSidebarSection {
@@ -50,6 +51,10 @@ abstract class NavigationItem {
 
     open val dropTargetPath: Path? get() = null
 
+    open val openInOtherPaneDestination: ExplorerDestination? get() = null
+
+    open val hasEditAction: Boolean get() = false
+
     open val isTrashDropTarget: Boolean get() = false
 
     open val desktopSection: DesktopSidebarSection? get() = null
@@ -66,11 +71,14 @@ abstract class NavigationItem {
         val currentPath: Path
         val currentDestination: ExplorerDestination
         val isPickMode: Boolean get() = false
+        val isDualPaneEnabled: Boolean get() = false
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun navigateToHome()
         fun navigateToFavorites()
         fun navigateToTrash()
+        fun openPathInOtherPane(path: Path) {}
+        fun openDestinationInOtherPane(destination: ExplorerDestination) {}
         fun launchIntent(intent: Intent)
         fun onRemovableVolumeLongClick(volume: StorageVolume) {}
         fun onEjectRemovableVolume() {}
@@ -79,7 +87,7 @@ abstract class NavigationItem {
         fun toggleDesktopSidebar() {}
         fun canAcceptDropOnDirectory(files: List<FileItem>, targetPath: Path): Boolean = false
         fun canAcceptDropOnTrash(files: List<FileItem>): Boolean = false
-        fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {}
-        fun onDropFilesOnTrash(files: List<FileItem>) {}
+        fun onDropFilesOnDirectory(payload: DesktopDragPayload, targetPath: Path) {}
+        fun onDropFilesOnTrash(payload: DesktopDragPayload) {}
     }
 }

@@ -81,7 +81,9 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:duplicateParentState="true"
+            android:fadingEdgeLength="16dp"
             android:marqueeRepeatLimit="marquee_forever"
+            android:requiresFadingEdge="horizontal"
             android:singleLine="true"
             android:textAppearance="?textAppearanceListItem" />
 
@@ -95,6 +97,20 @@
             android:textAppearance="?textAppearanceListItemSecondary"
             android:textColor="?android:textColorSecondary" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/compareBadgeText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:fontFamily="sans-serif-medium"
+        android:maxLines="1"
+        android:paddingStart="7dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="7dp"
+        android:paddingBottom="2dp"
+        android:textSize="10.5sp"
+        android:visibility="gone" />
 
     <ImageView
         android:id="@+id/favoriteBadge"

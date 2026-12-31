@@ -15,7 +15,7 @@ class TrailData private constructor(
     private val states: MutableList<Parcelable?>,
     val currentIndex: Int
 ) {
-    fun navigateTo(lastState: Parcelable, path: Path): TrailData {
+    fun navigateTo(lastState: Parcelable?, path: Path): TrailData {
         val newTrail = createTrail(path)
         val newStates = mutableListOf<Parcelable?>()
         val newIndex = newTrail.size - 1
@@ -54,6 +54,8 @@ class TrailData private constructor(
 
     val currentPath: Path
         get() = trail[currentIndex]
+
+    fun deepCopy(): TrailData = TrailData(trail.toList(), states.toMutableList(), currentIndex)
 
     companion object {
         fun of(path: Path): TrailData {

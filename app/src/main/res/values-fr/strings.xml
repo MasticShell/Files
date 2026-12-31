@@ -672,7 +672,7 @@
         <item>Tronquer le début</item>
         <item>Tronquer le milieu</item>
         <item>Tronquer la fin</item>
-        <item>Entier</item>
+        <item>Défilement</item>
     </string-array>
     <string name="settings_behavior_title">Comportement</string>
     <string name="settings_default_directory_title">Dossier par défaut</string>
@@ -780,7 +780,7 @@
     <string name="pdf_viewer_saved">Copie enregistrée</string>
     <string name="pdf_viewer_save_failed">Impossible d’enregistrer la copie</string>
 
-    <string name="about_title">A propos</string>
+    <string name="about_title">À propos</string>
     <string name="about_version_title">Version</string>
     <string name="about_github_title">Voir sur GitHub</string>
     <string name="about_licenses_title">Licences</string>
@@ -1147,4 +1147,71 @@
     <string name="desktop_clear_clipboard">Vider le presse-papiers</string>
     <string name="desktop_clear_selection">Effacer la sélection</string>
     <string name="desktop_status_free_compact">%1$s libres</string>
+
+    <!-- Mode Double Panneau -->
+    <string name="dual_pane_title">Double panneau</string>
+    <string name="dual_pane_toggle">Double panneau (F3)</string>
+    <string name="dual_pane_toggle_short">Double panneau</string>
+    <string name="dual_pane_exit">Fermer le double panneau (F3)</string>
+    <string name="dual_pane_switch_to_single_view">Passer en 1 panneau plein écran</string>
+    <string name="dual_pane_switch_to_stacked_view">Passer en empilé Haut / Bas</string>
+    <string name="dual_pane_copy_to_other">Copier vers l’autre panneau (F5)</string>
+    <string name="dual_pane_move_to_other">Déplacer vers l’autre panneau (F6)</string>
+    <string name="dual_pane_copy_short">Copier</string>
+    <string name="dual_pane_move_short">Déplacer</string>
+    <string name="dual_pane_copy_to_named">Copier → %1$s</string>
+    <string name="dual_pane_move_to_named">Déplacer → %1$s</string>
+    <string name="dual_pane_swap">Inverser les panneaux (Ctrl+U)</string>
+    <string name="dual_pane_swap_short">Inverser les panneaux</string>
+    <string name="dual_pane_mirror">Ouvrir le même dossier en face (Alt+O)</string>
+    <string name="dual_pane_mirror_short">Même dossier en face</string>
+    <string name="dual_pane_compare">Comparer les deux dossiers (Shift+F2)</string>
+    <string name="dual_pane_compare_short">Comparer les dossiers</string>
+    <string name="dual_pane_resize_handle">Glisser pour redimensionner, double-appui pour 50/50</string>
+    <string name="dual_pane_open_in_other">Ouvrir dans l’autre panneau</string>
+    <string name="dual_pane_open_in_dual">Ouvrir en double panneau</string>
+    <string name="dual_pane_pane_one_prefix">1 · %1$s</string>
+    <string name="dual_pane_pane_two_prefix">2 · %1$s</string>
+    <string name="dual_pane_navigate_up">Dossier parent</string>
+    <string name="dual_pane_err_no_selection">Sélectionnez d’abord au moins un élément</string>
+    <string name="dual_pane_err_target_not_dir">Ouvrez d’abord un dossier dans l’autre panneau</string>
+    <string name="dual_pane_err_target_readonly">Le dossier cible est en lecture seule</string>
+    <string name="dual_pane_err_same_dir">Les deux panneaux affichent déjà le même dossier</string>
+    <string name="dual_pane_err_self_descendant">Impossible de copier ou déplacer un dossier dans lui-même</string>
+    <string name="dual_pane_err_source_readonly">Impossible de déplacer depuis un emplacement en lecture seule</string>
+    <string name="dual_pane_err_source_archive">Impossible de déplacer hors d’une archive (utilisez Copier pour extraire)</string>
+    <string name="dual_pane_compare_need_dirs">Ouvrez un dossier dans chaque panneau pour comparer</string>
+    <string name="dual_pane_compare_same_dir">Les deux panneaux affichent déjà le même dossier</string>
+    <string name="dual_pane_compare_not_during_search">Fermez la recherche avant de comparer</string>
+    <string name="dual_pane_compare_badge_unique">Unique</string>
+    <string name="dual_pane_compare_badge_unique_short">Uniq.</string>
+    <string name="dual_pane_compare_badge_newer">Plus récent</string>
+    <string name="dual_pane_compare_badge_newer_short">Réc.</string>
+    <string name="dual_pane_compare_badge_older">Plus ancien</string>
+    <string name="dual_pane_compare_badge_older_short">Anc.</string>
+    <string name="dual_pane_compare_badge_diff_size">Taille ≠</string>
+    <string name="dual_pane_compare_badge_diff_size_short">Taille ≠</string>
+    <string name="dual_pane_compare_badge_mismatch">Type ≠</string>
+    <string name="dual_pane_compare_badge_mismatch_short">Type ≠</string>
+    <string name="image_viewer_load_error">Impossible d’ouvrir cette image (format non pris en charge ou fichier corrompu).</string>
+    <string name="dual_pane_compare_summary_identical">Dossiers identiques</string>
+    <string name="dual_pane_compare_summary_counts">%1$d uniq. · %2$d réc. · %3$d diff.</string>
+    <plurals name="dual_pane_compare_unique_count">
+        <item quantity="one">%d unique</item>
+        <item quantity="other">%d uniques</item>
+    </plurals>
+    <plurals name="dual_pane_compare_newer_count">
+        <item quantity="one">%d récent</item>
+        <item quantity="other">%d récents</item>
+    </plurals>
+    <plurals name="dual_pane_compare_diff_count">
+        <item quantity="one">%d diff.</item>
+        <item quantity="other">%d diff.</item>
+    </plurals>
+    <string name="dual_pane_compare_select_diffs">Sélectionner</string>
+    <string name="dual_pane_compare_next_diff">Suiv.</string>
+    <string name="dual_pane_compare_no_diffs">Aucune différence à synchroniser dans ce panneau</string>
+    <string name="dual_pane_drop_sheet_title">Déposer %1$d élément(s) dans %2$s</string>
+    <string name="dual_pane_drop_copy_here">Copier ici</string>
+    <string name="dual_pane_drop_move_here">Déplacer ici</string>
 </resources>

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<merge
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <!-- Mockup-faithful single-row Phone Dual-Panel header: [↑] + inline pill tabs + [+] + [⋮] -->
+    <LinearLayout
+        android:id="@+id/phoneDualPaneHeader"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="?colorSurfaceContainerLow"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="2dp"
+            android:paddingEnd="2dp">
+
+            <ImageButton
+                android:id="@+id/paneCompactUpButton"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/dual_pane_navigate_up"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_arrow_upward_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/paneCompactTabsRecyclerView"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:overScrollMode="never"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/paneCompactNewTabButton"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginStart="2dp"
+                android:clickable="true"
+                android:contentDescription="@string/tab_new"
+                android:focusable="true"
+                app:cardBackgroundColor="?colorSurfaceContainerHigh"
+                app:cardCornerRadius="17dp"
+                app:cardElevation="0dp"
+                app:strokeWidth="0dp">
+
+                <ImageView
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/add_icon_white_24dp"
+                    app:tint="?colorOnSurfaceVariant" />
+            </com.google.android.material.card.MaterialCardView>
+
+            <ImageButton
+                android:id="@+id/paneCompactMoreButton"
+                android:layout_width="42dp"
+                android:layout_height="44dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/menu_more_options"
+                android:padding="11dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/more_vertical_icon_control_normal_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+        </LinearLayout>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:alpha="0.45"
+            android:background="?colorOutlineVariant" />
+    </LinearLayout>
+</merge>

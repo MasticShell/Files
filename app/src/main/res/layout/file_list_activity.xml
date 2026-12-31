@@ -1,0 +1,605 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/activityRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <androidx.drawerlayout.widget.DrawerLayout
+        android:id="@+id/drawerLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true">
+
+    <com.masticshell.android.files.ui.IgnoreFitsSystemWindowsFullyDraggableDrawerContentLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="true">
+
+        <LinearLayout
+            android:id="@+id/activityMainColumn"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical">
+
+            <!-- Unified 3-mode Phone Dual-Panel Top Bar (GONE in Single-Pane -> zero v2.0.0 change) -->
+            <FrameLayout
+                android:id="@+id/phoneDualPaneTopBarHost"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="4dp"
+                android:paddingBottom="4dp"
+                android:visibility="gone">
+
+                <!-- Mode 1: Normal Dual-Pane Top Pill -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/phoneDualPaneTopBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    app:cardBackgroundColor="?colorSurfaceContainerHigh"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp">
+
+                        <ImageButton
+                            android:id="@+id/phoneDualDrawerButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/open_navigation_drawer"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/menu_icon_control_normal_24dp"
+                            app:tint="?colorOnSurface" />
+
+                        <TextView
+                            android:id="@+id/phoneDualTitleText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="1"
+                            android:text="@string/dual_pane_title"
+                            android:textColor="?android:textColorPrimary"
+                            android:textSize="15sp" />
+
+                        <FrameLayout
+                            android:id="@+id/phoneDualTransfersContainer"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="2dp"
+                            android:visibility="gone" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualLayoutToggleButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/dual_pane_switch_to_single_view"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_dual_pane_single_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSearchButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/search"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/search_icon_control_normal_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualExitButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/dual_pane_exit"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_dual_pane_24dp"
+                            app:tint="?colorPrimary" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Mode 2: Inline Search Bar Overlay -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/phoneDualPaneSearchBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="?colorSurfaceContainerHighest"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="4dp"
+                        android:paddingEnd="4dp">
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSearchCloseButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/close"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_pdf_arrow_back_24dp"
+                            app:tint="?colorOnSurface" />
+
+                        <EditText
+                            android:id="@+id/phoneDualSearchEditText"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="@null"
+                            android:hint="@string/search"
+                            android:imeOptions="actionSearch|flagNoExtractUi"
+                            android:importantForAutofill="no"
+                            android:inputType="text"
+                            android:maxLines="1"
+                            android:singleLine="true"
+                            android:textColor="?android:textColorPrimary"
+                            android:textSize="14sp" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSearchClearButton"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/close"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/close_icon_control_normal_24dp"
+                            android:visibility="gone"
+                            app:tint="?colorOnSurfaceVariant" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Mode 3: Contextual Multi-Select Bar Overlay (replaces hidden overlayToolbar) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:id="@+id/phoneDualPaneSelectionBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:visibility="gone"
+                    app:cardBackgroundColor="?colorPrimaryContainer"
+                    app:cardCornerRadius="24dp"
+                    app:cardElevation="0dp"
+                    app:strokeWidth="0dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="2dp"
+                        android:paddingEnd="2dp">
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelCloseButton"
+                            android:layout_width="46dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/close"
+                            android:padding="11dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/close_icon_control_normal_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+
+                        <TextView
+                            android:id="@+id/phoneDualSelCountText"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="1"
+                            android:textColor="?colorOnPrimaryContainer"
+                            android:textSize="14sp" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelCutButton"
+                            android:layout_width="44dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/cut"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/cut_icon_control_normal_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelCopyButton"
+                            android:layout_width="44dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/copy"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/copy_icon_control_normal_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelDeleteButton"
+                            android:layout_width="44dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/delete"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/delete_icon_control_normal_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelSelectAllButton"
+                            android:layout_width="44dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/select_all"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_pdf_select_all_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+
+                        <ImageButton
+                            android:id="@+id/phoneDualSelMoreButton"
+                            android:layout_width="44dp"
+                            android:layout_height="48dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/menu_more_options"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/more_vertical_icon_control_normal_24dp"
+                            app:tint="?colorOnPrimaryContainer" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+            </FrameLayout>
+
+            <!-- Phone Portrait SINGLE_SWITCH Segmented Switcher: unified MD3 pill track matching approved mockup -->
+            <LinearLayout
+                android:id="@+id/phoneSolidSwitcherContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="6dp"
+                android:visibility="gone">
+
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    app:cardBackgroundColor="?colorSurfaceContainerLow"
+                    app:cardCornerRadius="16dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="?colorOutlineVariant"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:padding="4dp">
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/phoneSolidSegmentPrimary"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginEnd="2dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            app:cardBackgroundColor="?colorPrimaryContainer"
+                            app:cardCornerRadius="12dp"
+                            app:cardElevation="0dp"
+                            app:strokeWidth="0dp">
+
+                            <TextView
+                                android:id="@+id/phoneSolidSegmentPrimaryText"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:ellipsize="end"
+                                android:fontFamily="sans-serif-medium"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:textColor="?colorOnPrimaryContainer"
+                                android:textSize="13sp" />
+                        </com.google.android.material.card.MaterialCardView>
+
+                        <com.google.android.material.card.MaterialCardView
+                            android:id="@+id/phoneSolidSegmentSecondary"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_marginStart="2dp"
+                            android:layout_weight="1"
+                            android:clickable="true"
+                            android:focusable="true"
+                            app:cardBackgroundColor="@android:color/transparent"
+                            app:cardCornerRadius="12dp"
+                            app:cardElevation="0dp"
+                            app:strokeWidth="0dp">
+
+                            <TextView
+                                android:id="@+id/phoneSolidSegmentSecondaryText"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:ellipsize="end"
+                                android:fontFamily="sans-serif-medium"
+                                android:gravity="center"
+                                android:maxLines="1"
+                                android:paddingStart="10dp"
+                                android:paddingEnd="10dp"
+                                android:textColor="?colorOnSurfaceVariant"
+                                android:textSize="13sp" />
+                        </com.google.android.material.card.MaterialCardView>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="5dp"
+                    app:cardBackgroundColor="?colorSurfaceContainerLow"
+                    app:cardCornerRadius="20dp"
+                    app:cardElevation="0dp"
+                    app:strokeColor="?colorOutlineVariant"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="6dp"
+                        android:paddingEnd="6dp">
+
+                        <ImageButton
+                            android:id="@+id/phoneSolidSwapButton"
+                            android:layout_width="48dp"
+                            android:layout_height="40dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/dual_pane_swap"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_swap_horiz_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+
+                        <ImageButton
+                            android:id="@+id/phoneSolidMirrorButton"
+                            android:layout_width="48dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="4dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/dual_pane_mirror"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_equal_pane_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+
+                        <ImageButton
+                            android:id="@+id/phoneSolidCompareButton"
+                            android:layout_width="48dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="4dp"
+                            android:background="?selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/dual_pane_compare"
+                            android:padding="10dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_compare_folders_24dp"
+                            app:tint="?colorOnSurfaceVariant" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+            </LinearLayout>
+
+            <!-- Unified Dual-Pane Container (identical IDs across phone & w720dp) -->
+            <com.masticshell.android.files.ui.DualPaneSplitLayout
+                android:id="@+id/dualPaneSplitLayout"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:id="@+id/primaryPaneContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+
+                <com.masticshell.android.files.ui.DualPaneActionRailView
+                    android:id="@+id/dualPaneActionRail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/secondaryPaneContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:visibility="gone" />
+            </com.masticshell.android.files.ui.DualPaneSplitLayout>
+
+            <!-- Single Activity-Level Paste Bar for Phone Dual-Panel (zero duplicate bottom bars!) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/phoneDualPanePasteBar"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="?colorSurfaceContainerHighest"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="1dp"
+                app:strokeWidth="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="8dp">
+
+                    <ImageButton
+                        android:id="@+id/phoneDualPasteCloseButton"
+                        android:layout_width="40dp"
+                        android:layout_height="40dp"
+                        android:background="?selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/desktop_clear_clipboard"
+                        android:padding="9dp"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/close_icon_control_normal_24dp"
+                        app:tint="?colorOnSurfaceVariant" />
+
+                    <TextView
+                        android:id="@+id/phoneDualPasteTitleText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:textColor="?android:textColorPrimary"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/phoneDualPasteActionButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="34dp"
+                        android:clickable="true"
+                        android:focusable="true"
+                        app:cardBackgroundColor="?colorPrimary"
+                        app:cardCornerRadius="17dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="match_parent"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:paddingStart="16dp"
+                            android:paddingEnd="16dp"
+                            android:text="@string/paste"
+                            android:textColor="?colorOnPrimary"
+                            android:textSize="12.5sp" />
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- Phone Portrait SINGLE_SWITCH Contextual 1-Tap Transfer Card (mockup-faithful rounded card) -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/phoneSolidTransferBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="8dp"
+                android:layout_marginTop="4dp"
+                android:layout_marginBottom="6dp"
+                android:visibility="gone"
+                app:cardBackgroundColor="?colorSurface"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="?colorOutlineVariant"
+                app:strokeWidth="1dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:padding="6dp">
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/phoneSolidCopyButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:focusable="true"
+                        app:cardBackgroundColor="?colorPrimary"
+                        app:cardCornerRadius="12dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <TextView
+                            android:id="@+id/phoneSolidCopyText"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:text="@string/dual_pane_copy_short"
+                            android:textColor="?colorOnPrimary"
+                            android:textSize="13sp" />
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <com.google.android.material.card.MaterialCardView
+                        android:id="@+id/phoneSolidMoveButton"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:clickable="true"
+                        android:focusable="true"
+                        app:cardBackgroundColor="?colorPrimaryContainer"
+                        app:cardCornerRadius="12dp"
+                        app:cardElevation="0dp"
+                        app:strokeWidth="0dp">
+
+                        <TextView
+                            android:id="@+id/phoneSolidMoveText"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:paddingStart="12dp"
+                            android:paddingEnd="12dp"
+                            android:text="@string/dual_pane_move_short"
+                            android:textColor="?colorOnPrimaryContainer"
+                            android:textSize="13sp" />
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </com.masticshell.android.files.ui.IgnoreFitsSystemWindowsFullyDraggableDrawerContentLayout>
+
+    <com.masticshell.android.files.ui.NavigationFrameLayout
+        android:id="@+id/navigationFragment"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:background="?colorSurfaceContainer"
+        android:fitsSystemWindows="true" />
+    </androidx.drawerlayout.widget.DrawerLayout>
+</FrameLayout>

@@ -93,7 +93,11 @@ class FileProvider : ContentProvider() {
     ): Cursor? {
         // ContentProvider has already checked granted permissions
         val projectionColumns = projection ?: getDefaultProjection()
-        val path = uri.fileProviderPath
+        val path = try {
+            uri.fileProviderPath
+        } catch (e: FileNotFoundException) {
+            return null
+        }
         val columns = mutableListOf<String>()
         val values = mutableListOf<Any?>()
         loop@ for (column in projectionColumns) {
@@ -159,7 +163,11 @@ class FileProvider : ContentProvider() {
         }
 
     override fun getType(uri: Uri): String? {
-        val path = uri.fileProviderPath
+        val path = try {
+            uri.fileProviderPath
+        } catch (e: FileNotFoundException) {
+            return null
+        }
         return MimeType.guessFromPath(path.toString()).value
     }
 
@@ -398,11 +406,56 @@ val Path.fileProviderUri: Uri
             .build()
     }
 
+@Throws(FileNotFoundException::class)
+internal fun decodeFileProviderUri(rawPath: String?): URI {
+    if (rawPath.isNullOrEmpty() || !rawPath.startsWith("/")) {
+        throw FileNotFoundException("Malformed FileProvider URI path")
+    }
+    val decoded = percentDecodeUtf8Safe(rawPath)
+    if (decoded.length <= 1 || !decoded.startsWith("/")) {
+        throw FileNotFoundException("Empty FileProvider URI path")
+    }
+    val uriPath = decoded.substring(1)
+    return try {
+        URI.create(uriPath)
+    } catch (e: IllegalArgumentException) {
+        throw FileNotFoundException("Invalid FileProvider URI: ${e.message}").apply {
+            initCause(e)
+        }
+    }
+}
+
+private fun percentDecodeUtf8Safe(input: String): String {
+    if ('%' !in input) return input
+    val out = java.io.ByteArrayOutputStream(input.length)
+    var i = 0
+    while (i < input.length) {
+        val ch = input[i]
+        if (ch == '%' && i + 2 < input.length) {
+            val hi = Character.digit(input[i + 1], 16)
+            val lo = Character.digit(input[i + 2], 16)
+            if (hi >= 0 && lo >= 0) {
+                out.write((hi shl 4) or lo)
+                i += 3
+                continue
+            }
+        }
+        val bytes = ch.toString().toByteArray(Charsets.UTF_8)
+        out.write(bytes)
+        i++
+    }
+    return String(out.toByteArray(), Charsets.UTF_8)
+}
+
 private val Uri.fileProviderPath: Path
+    @Throws(FileNotFoundException::class)
     get() {
-        // Strip the prepended slash. A slash is always prepended because our Uri path starts with
-        // our URI scheme, which can never start with a slash; but our Uri has an authority so its
-        // path must start with a slash.
-        val uriPath = Uri.decode(path).substring(1)
-        return Paths.get(URI.create(uriPath))
+        val targetUri = decodeFileProviderUri(path)
+        return try {
+            Paths.get(targetUri)
+        } catch (e: Exception) {
+            throw FileNotFoundException("Unresolvable FileProvider path: ${e.message}").apply {
+                initCause(e)
+            }
+        }
     }

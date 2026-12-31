@@ -179,6 +179,12 @@ class NavigationListAdapter(
 
     private var dragHoveredItemId: Long? = null
     private var storageStatsByPath: Map<String, StorageSpaceStats> = emptyMap()
+    private var activePopupMenu: androidx.appcompat.widget.PopupMenu? = null
+
+    fun dismissActivePopup() {
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+    }
 
     fun notifyCheckedChanged() {
         notifyItemRangeChanged(0, itemCount, PAYLOAD_CHECKED_CHANGED)
@@ -494,11 +500,12 @@ class NavigationListAdapter(
             val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
             current?.onClick(listener)
         }
-        binding.storageItemLayout.setOnLongClickListener {
+        binding.storageItemLayout.setOnLongClickListener { view ->
             val pos = holder.bindingAdapterPosition
             val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
-            current?.onLongClick(listener) ?: false
+            current?.let { handleSidebarContextTrigger(view, it) } ?: false
         }
+        attachRightClickContextMenu(binding.storageItemLayout, holder, item)
         attachItemDragListener(binding.storageItemLayout, holder, item)
     }
 
@@ -567,11 +574,12 @@ class NavigationListAdapter(
             val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
             current?.onClick(listener)
         }
-        binding.itemLayout.setOnLongClickListener {
+        binding.itemLayout.setOnLongClickListener { view ->
             val pos = itemHolder.bindingAdapterPosition
             val current = if (pos != RecyclerView.NO_POSITION) getItem(pos) else item
-            current?.onLongClick(listener) ?: false
+            current?.let { handleSidebarContextTrigger(view, it) } ?: false
         }
+        attachRightClickContextMenu(binding.itemLayout, itemHolder, item)
         attachItemDragListener(binding.itemLayout, itemHolder, item)
         binding.iconImage.setImageDrawable(item.getIcon(binding.iconImage.context))
         binding.titleText.text = item.getTitle(binding.titleText.context)
@@ -615,9 +623,9 @@ class NavigationListAdapter(
                 DragEvent.ACTION_DROP -> {
                     setDragHoveredItemId(null)
                     if (isTrash) {
-                        listener.onDropFilesOnTrash(payload.files)
+                        listener.onDropFilesOnTrash(payload)
                     } else {
-                        listener.onDropFilesOnDirectory(payload.files, targetPath!!)
+                        listener.onDropFilesOnDirectory(payload, targetPath!!)
                     }
                     true
                 }
@@ -626,7 +634,80 @@ class NavigationListAdapter(
         }
     }
 
+    private fun attachRightClickContextMenu(
+        targetView: View,
+        holder: RecyclerView.ViewHolder,
+        fallbackItem: NavigationItem
+    ) {
+        targetView.setOnGenericMotionListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if (event.actionButton == android.view.MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == android.view.MotionEvent.BUTTON_STYLUS_PRIMARY
+                    ) {
+                        val pos = holder.bindingAdapterPosition
+                        val current = (if (pos != RecyclerView.NO_POSITION) getItem(pos) else fallbackItem)
+                            ?: return@setOnGenericMotionListener false
+                        handleSidebarContextTrigger(v, current)
+                    } else {
+                        false
+                    }
+                }
+                android.view.MotionEvent.ACTION_BUTTON_RELEASE ->
+                    event.actionButton == android.view.MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == android.view.MotionEvent.BUTTON_STYLUS_PRIMARY
+                else -> false
+            }
+        }
+    }
+
+    private fun handleSidebarContextTrigger(anchor: View, item: NavigationItem): Boolean {
+        val targetPath = item.dropTargetPath
+        val targetDest = item.openInOtherPaneDestination
+        val canOpenInOther = !listener.isPickMode && (targetPath != null || targetDest != null)
+        if (!canOpenInOther) {
+            return item.onLongClick(listener)
+        }
+        activePopupMenu?.dismiss()
+        val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor)
+        activePopupMenu = popup
+        val openLabelRes = if (listener.isDualPaneEnabled) {
+            R.string.dual_pane_open_in_other
+        } else {
+            R.string.dual_pane_open_in_dual
+        }
+        popup.menu.add(android.view.Menu.NONE, MENU_OPEN_OTHER_PANE, 0, openLabelRes)
+        if (item.hasEditAction) {
+            popup.menu.add(android.view.Menu.NONE, MENU_EDIT_ITEM, 1, R.string.edit)
+        }
+        popup.setOnMenuItemClickListener { menuItem ->
+            when (menuItem.itemId) {
+                MENU_OPEN_OTHER_PANE -> {
+                    if (targetPath != null) {
+                        listener.openPathInOtherPane(targetPath)
+                    } else if (targetDest != null) {
+                        listener.openDestinationInOtherPane(targetDest)
+                    }
+                    listener.closeNavigationDrawer()
+                    true
+                }
+                MENU_EDIT_ITEM -> {
+                    item.onLongClick(listener)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.setOnDismissListener {
+            if (activePopupMenu === popup) activePopupMenu = null
+        }
+        popup.show()
+        return true
+    }
+
     companion object {
+        private const val MENU_OPEN_OTHER_PANE = 1
+        private const val MENU_EDIT_ITEM = 2
         private val PAYLOAD_CHECKED_CHANGED = Any()
         private val PAYLOAD_SECTION_COLLAPSED = Any()
         private val PAYLOAD_STORAGE_SPACE_CHANGED = Any()

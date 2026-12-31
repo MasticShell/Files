@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/activityRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/desktopRootOverlayHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
+    <!-- Full-height Nautilus + RustyFiles Split Shell (unified backdrop, no status-bar seam) -->
+    <com.masticshell.android.files.ui.PersistentDrawerLayout
+        android:id="@+id/persistentDrawerLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fitsSystemWindows="false">
+
+        <!-- Left Column: Full-height RustyFiles MD3 Sidebar (252dp, untouched by dual-pane per A5) -->
+        <com.masticshell.android.files.ui.NavigationFrameLayout
+            android:id="@+id/navigationFragment"
+            android:layout_width="@dimen/desktop_sidebar_width"
+            android:layout_height="match_parent"
+            android:layout_gravity="start"
+            android:background="?colorSurfaceContainer" />
+
+        <!-- Right Workspace: Single Pane (100% v2.0.0) or Dual-Panel Side-by-Side -->
+        <com.masticshell.android.files.ui.DualPaneSplitLayout
+            android:id="@+id/dualPaneSplitLayout"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
+
+            <FrameLayout
+                android:id="@+id/primaryPaneContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <com.masticshell.android.files.ui.DualPaneActionRailView
+                android:id="@+id/dualPaneActionRail"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <FrameLayout
+                android:id="@+id/secondaryPaneContainer"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+        </com.masticshell.android.files.ui.DualPaneSplitLayout>
+    </com.masticshell.android.files.ui.PersistentDrawerLayout>
+
+    <!-- Shared 1x1 anchor for pixel-exact cursor-positioned right-click PopupMenu in both panes -->
+    <View
+        android:id="@+id/desktopContextMenuAnchor"
+        android:layout_width="1px"
+        android:layout_height="1px"
+        android:importantForAccessibility="no"
+        android:visibility="invisible" />
+    </FrameLayout>
+</FrameLayout>

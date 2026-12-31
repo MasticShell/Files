@@ -2247,8 +2247,12 @@ open class PdfViewerActivity : AppCompatActivity(), PdfReaderView.Listener {
 
         if (open) setChromeVisible(true)
 
+        binding.mainFabIcon.setImageResource(
+            if (open) R.drawable.close_icon_control_normal_24dp
+            else R.drawable.ic_pdf_tools_24dp
+        )
         binding.mainFabIcon.animate()
-            .rotation(if (open) 45f else 0f)
+            .rotation(if (open) 90f else 0f)
             .setDuration(200L)
             .setInterpolator(interp)
             .start()

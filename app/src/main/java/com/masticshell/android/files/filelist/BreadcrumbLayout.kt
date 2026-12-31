@@ -54,6 +54,7 @@ class BreadcrumbLayout : HorizontalScrollView {
     private var isLayoutDirty = true
     private var isScrollToSelectedItemPending = false
     private var isFirstScroll = true
+    private var lastLayoutWidth = -1
     private var emptyDownX = 0f
     private var emptyDownY = 0f
     private var trackingEmptyTap = false
@@ -61,7 +62,7 @@ class BreadcrumbLayout : HorizontalScrollView {
 
     var onEmptyAreaClick: (() -> Unit)? = null
     var canAcceptDropOnBreadcrumb: ((List<FileItem>, Path) -> Boolean)? = null
-    var onDropFilesOnBreadcrumb: ((List<FileItem>, Path) -> Unit)? = null
+    var onDropFilesOnBreadcrumb: ((DesktopDragPayload, Path) -> Unit)? = null
 
     constructor(context: Context) : super(context)
 
@@ -158,9 +159,20 @@ class BreadcrumbLayout : HorizontalScrollView {
         super.onLayout(changed, left, top, right, bottom)
 
         isLayoutDirty = false
+        val currentWidth = right - left
+        val widthChanged = changed && currentWidth > 0 && currentWidth != lastLayoutWidth
+        if (currentWidth > 0) {
+            lastLayoutWidth = currentWidth
+        }
         if (isScrollToSelectedItemPending) {
-            scrollToSelectedItem()
+            scrollToSelectedItem(immediate = false)
             isScrollToSelectedItemPending = false
+        } else if (widthChanged && this::data.isInitialized) {
+            post {
+                if (isAttachedToWindow && this::data.isInitialized) {
+                    scrollToSelectedItem(immediate = true)
+                }
+            }
         }
     }
 
@@ -175,21 +187,26 @@ class BreadcrumbLayout : HorizontalScrollView {
         this.data = data
         inflateItemViews()
         bindItemViews()
-        scrollToSelectedItem()
+        scrollToSelectedItem(immediate = false)
     }
 
-    private fun scrollToSelectedItem() {
+    private fun scrollToSelectedItem(immediate: Boolean = false) {
         if (isLayoutDirty) {
             isScrollToSelectedItemPending = true
             return
         }
-        val selectedItemView = itemsLayout.getChildAt(data.selectedIndex)
+        val selectedItemView = itemsLayout.getChildAt(data.selectedIndex) ?: return
+        val availableWidth = width
         val scrollX = if (layoutDirection == View.LAYOUT_DIRECTION_LTR) {
-            selectedItemView.left - itemsLayout.paddingStart
+            val alignEnd = (selectedItemView.right + itemsLayout.paddingEnd - availableWidth).coerceAtLeast(0)
+            val alignStart = (selectedItemView.left - itemsLayout.paddingStart).coerceAtLeast(0)
+            minOf(alignStart, alignEnd)
         } else {
-            selectedItemView.right - width + itemsLayout.paddingStart
+            val alignEnd = (selectedItemView.left - itemsLayout.paddingEnd).coerceAtLeast(0)
+            val alignStart = (selectedItemView.right - availableWidth + itemsLayout.paddingStart).coerceAtLeast(0)
+            maxOf(alignStart, alignEnd)
         }
-        if (!isFirstScroll && isShown) {
+        if (!immediate && !isFirstScroll && isShown) {
             smoothScrollTo(scrollX, 0)
         } else {
             scrollTo(scrollX, 0)
@@ -252,7 +269,7 @@ class BreadcrumbLayout : HorizontalScrollView {
                     }
                     DragEvent.ACTION_DROP -> {
                         v.background = defaultBg
-                        onDropFilesOnBreadcrumb?.invoke(payload.files, path)
+                        onDropFilesOnBreadcrumb?.invoke(payload, path)
                         true
                     }
                     else -> true

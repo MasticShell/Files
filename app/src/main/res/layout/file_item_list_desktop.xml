@@ -75,11 +75,27 @@
             android:layout_weight="1"
             android:duplicateParentState="true"
             android:ellipsize="end"
+            android:fadingEdgeLength="14dp"
             android:fontFamily="sans-serif-medium"
             android:marqueeRepeatLimit="marquee_forever"
+            android:requiresFadingEdge="horizontal"
             android:singleLine="true"
             android:textColor="?android:textColorPrimary"
             android:textSize="13.5sp" />
+
+        <TextView
+            android:id="@+id/compareBadgeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:paddingStart="7dp"
+            android:paddingTop="1.5dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="1.5dp"
+            android:textSize="10.5sp"
+            android:visibility="gone" />
 
         <ImageView
             android:id="@+id/favoriteBadge"

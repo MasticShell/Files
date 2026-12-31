@@ -1241,4 +1241,71 @@
     <string name="desktop_clear_clipboard">Clear clipboard</string>
     <string name="desktop_clear_selection">Clear selection</string>
     <string name="desktop_status_free_compact">%1$s free</string>
+
+    <!-- Dual-Panel Mode -->
+    <string name="dual_pane_title">Dual panel</string>
+    <string name="dual_pane_toggle">Dual panel (F3)</string>
+    <string name="dual_pane_toggle_short">Dual panel</string>
+    <string name="dual_pane_exit">Close dual panel (F3)</string>
+    <string name="dual_pane_switch_to_single_view">Switch to single full-screen pane</string>
+    <string name="dual_pane_switch_to_stacked_view">Switch to stacked top/bottom view</string>
+    <string name="dual_pane_copy_to_other">Copy to other panel (F5)</string>
+    <string name="dual_pane_move_to_other">Move to other panel (F6)</string>
+    <string name="dual_pane_copy_short">Copy</string>
+    <string name="dual_pane_move_short">Move</string>
+    <string name="dual_pane_copy_to_named">Copy to %1$s</string>
+    <string name="dual_pane_move_to_named">Move to %1$s</string>
+    <string name="dual_pane_swap">Swap panels (Ctrl+U)</string>
+    <string name="dual_pane_swap_short">Swap panels</string>
+    <string name="dual_pane_mirror">Open same folder in other panel (Alt+O)</string>
+    <string name="dual_pane_mirror_short">Same folder in other panel</string>
+    <string name="dual_pane_compare">Compare folders (Shift+F2)</string>
+    <string name="dual_pane_compare_short">Compare folders</string>
+    <string name="dual_pane_resize_handle">Drag to resize panels, double-tap to reset</string>
+    <string name="dual_pane_open_in_other">Open in other panel</string>
+    <string name="dual_pane_open_in_dual">Open in dual panel</string>
+    <string name="dual_pane_pane_one_prefix">1 · %1$s</string>
+    <string name="dual_pane_pane_two_prefix">2 · %1$s</string>
+    <string name="dual_pane_navigate_up">Parent folder</string>
+    <string name="dual_pane_err_no_selection">Select at least one item first</string>
+    <string name="dual_pane_err_target_not_dir">Open a folder in the other panel first</string>
+    <string name="dual_pane_err_target_readonly">Target folder is read-only</string>
+    <string name="dual_pane_err_same_dir">Both panels are already showing the same folder</string>
+    <string name="dual_pane_err_self_descendant">Cannot copy or move a folder into itself</string>
+    <string name="dual_pane_err_source_readonly">Cannot move items from a read-only location</string>
+    <string name="dual_pane_err_source_archive">Cannot move items out of an archive (use Copy to extract)</string>
+    <string name="dual_pane_compare_need_dirs">Open a folder in each panel to compare</string>
+    <string name="dual_pane_compare_same_dir">Both panels are showing the same folder</string>
+    <string name="dual_pane_compare_not_during_search">Close search before comparing folders</string>
+    <string name="dual_pane_compare_badge_unique">Unique</string>
+    <string name="dual_pane_compare_badge_unique_short">Uniq.</string>
+    <string name="dual_pane_compare_badge_newer">Newer</string>
+    <string name="dual_pane_compare_badge_newer_short">New</string>
+    <string name="dual_pane_compare_badge_older">Older</string>
+    <string name="dual_pane_compare_badge_older_short">Old</string>
+    <string name="dual_pane_compare_badge_diff_size">Size diff</string>
+    <string name="dual_pane_compare_badge_diff_size_short">Size ≠</string>
+    <string name="dual_pane_compare_badge_mismatch">Type diff</string>
+    <string name="dual_pane_compare_badge_mismatch_short">Type ≠</string>
+    <string name="image_viewer_load_error">Unable to open this image. The file may be corrupted or in an unsupported format.</string>
+    <string name="dual_pane_compare_summary_identical">Folders match identically</string>
+    <string name="dual_pane_compare_summary_counts">%1$d unique · %2$d newer · %3$d diff</string>
+    <plurals name="dual_pane_compare_unique_count">
+        <item quantity="one">%d unique</item>
+        <item quantity="other">%d unique</item>
+    </plurals>
+    <plurals name="dual_pane_compare_newer_count">
+        <item quantity="one">%d newer</item>
+        <item quantity="other">%d newer</item>
+    </plurals>
+    <plurals name="dual_pane_compare_diff_count">
+        <item quantity="one">%d diff</item>
+        <item quantity="other">%d diff</item>
+    </plurals>
+    <string name="dual_pane_compare_select_diffs">Select</string>
+    <string name="dual_pane_compare_next_diff">Next</string>
+    <string name="dual_pane_compare_no_diffs">No actionable differences in this panel</string>
+    <string name="dual_pane_drop_sheet_title">Drop %1$d item(s) into %2$s</string>
+    <string name="dual_pane_drop_copy_here">Copy here</string>
+    <string name="dual_pane_drop_move_here">Move here</string>
 </resources>

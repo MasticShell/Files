@@ -40,7 +40,9 @@ class ChromeTabStripDecoration(
 ) : RecyclerView.ItemDecoration() {
 
     private val density = context.resources.displayMetrics.density
-    private val strokeWidthPx = max(1, (1f * density + 0.5f).toInt())
+    private val defaultStrokeWidthPx = max(1, (1f * density + 0.5f).toInt())
+    private val activeStrokeWidthPx = max(defaultStrokeWidthPx, (1.5f * density + 0.5f).toInt())
+    private var strokeWidthPx = defaultStrokeWidthPx
     private val topRadiusPx = 12f * density
     private val filletRadiusPx = 12f * density
     private val cardCornerPx = 16f * density
@@ -75,6 +77,14 @@ class ChromeTabStripDecoration(
         activeFillPaint.color = colors.cardSurface
         activeBorderPaint.color = colors.cardBorder
         separatorPaint.color = colors.inactiveTabSeparator
+    }
+
+    fun setActiveBorderStyle(active: Boolean, @androidx.annotation.ColorInt borderColor: Int) {
+        val nextWidth = if (active) activeStrokeWidthPx else defaultStrokeWidthPx
+        if (activeBorderPaint.color == borderColor && strokeWidthPx == nextWidth) return
+        activeBorderPaint.color = borderColor
+        strokeWidthPx = nextWidth
+        activeBorderPaint.strokeWidth = nextWidth.toFloat()
     }
 
     /**

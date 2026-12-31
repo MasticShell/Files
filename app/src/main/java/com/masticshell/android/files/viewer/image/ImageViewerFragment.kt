@@ -18,15 +18,22 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnPreDraw
 import androidx.fragment.app.Fragment
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
+import androidx.lifecycle.lifecycleScope
 import androidx.viewpager2.widget.ViewPager2
 import dev.chrisbanes.insetter.applySystemWindowInsetsToPadding
 import java8.nio.file.Path
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.parcelize.Parcelize
 import kotlinx.parcelize.WriteWith
 import com.masticshell.android.files.R
 import com.masticshell.android.files.databinding.ImageViewerFragmentBinding
 import com.masticshell.android.files.file.fileProviderUri
+import com.masticshell.android.files.file.loadFileItem
+import com.masticshell.android.files.filelist.toUserFriendlyString
 import com.masticshell.android.files.provider.common.delete
+import com.masticshell.android.files.trash.TrashManager
 import com.masticshell.android.files.ui.DepthPageTransformer
 import com.masticshell.android.files.ui.Md3ActionSheetDialog
 import com.masticshell.android.files.util.ParcelableArgs
@@ -161,7 +168,7 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
             null
         }
         Md3ActionSheetDialog.builder(requireContext())
-            .title(path.fileName.toString())
+            .title(path.fileName?.toString() ?: path.toUserFriendlyString())
             .subtitle(sub)
             .group {
                 action(
@@ -186,33 +193,56 @@ class ImageViewerFragment : Fragment(), ConfirmDeleteDialogFragment.Listener {
     }
 
     override fun delete(path: Path) {
-        try {
-            path.delete()
-        } catch (e: IOException) {
-            e.printStackTrace()
-            showToast(e.toString())
-            return
+        val appCtx = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                try {
+                    if (TrashManager.canTrash(path)) {
+                        val fileItem = runCatching { path.loadFileItem() }.getOrNull()
+                        if (fileItem != null) {
+                            val res = TrashManager.moveToTrash(appCtx, listOf(fileItem))
+                            if (res.moved.isNotEmpty()) {
+                                return@withContext Result.success(true)
+                            }
+                        }
+                    }
+                    path.delete()
+                    Result.success(false)
+                } catch (e: IOException) {
+                    Result.failure(e)
+                }
+            }
+            if (!isAdded || view == null) return@launch
+            outcome.onFailure { e ->
+                e.printStackTrace()
+                showToast(R.string.file_delete_error_generic)
+                return@launch
+            }
+            if (outcome.getOrNull() == true) {
+                val displayName = path.fileName?.toString() ?: path.toUserFriendlyString()
+                showToast(getString(R.string.trash_moved_single, displayName))
+            }
+            paths.removeAll(listOf(path))
+            if (paths.isEmpty()) {
+                finish()
+                return@launch
+            }
+            adapter.replace(paths)
+            // ViewPager only asynchronously sets current item to 0, which isn't a desirable behavior
+            // for us and will make updateTitle() crash for index out of bounds.
+            if (binding.viewPager.currentItem > paths.lastIndex) {
+                binding.viewPager.currentItem = paths.lastIndex
+            }
+            updateTitle()
+            // Work around blank screen due to ViewPager2.PageTransformer not being called (and thus the
+            // next item keeps its 0 alpha) when we have offscreenPageLimit = 1.
+            binding.viewPager.doOnPreDraw { binding.viewPager.requestTransform() }
         }
-        paths.removeAll(listOf(path))
-        if (paths.isEmpty()) {
-            finish()
-            return
-        }
-        adapter.replace(paths)
-        // ViewPager only asynchronously sets current item to 0, which isn't a desirable behavior
-        // for us and will make updateTitle() crash for index out of bounds.
-        if (binding.viewPager.currentItem > paths.lastIndex) {
-            binding.viewPager.currentItem = paths.lastIndex
-        }
-        updateTitle()
-        // Work around blank screen due to ViewPager2.PageTransformer not being called (and thus the
-        // next item keeps its 0 alpha) when we have offscreenPageLimit = 1.
-        binding.viewPager.doOnPreDraw { binding.viewPager.requestTransform() }
     }
 
     private fun updateTitle() {
         val path = currentPath
-        requireActivity().title = path.fileName.toString()
+        requireActivity().title = path.fileName?.toString() ?: path.toUserFriendlyString()
         val size = paths.size
         binding.toolbar.subtitle = if (size > 1) {
             getString(

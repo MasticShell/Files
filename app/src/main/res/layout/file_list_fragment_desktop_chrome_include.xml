@@ -266,6 +266,17 @@
                 app:tint="?colorOnSurfaceVariant" />
 
             <ImageButton
+                android:id="@+id/desktopDualPaneButton"
+                android:layout_width="32dp"
+                android:layout_height="32dp"
+                android:background="?selectableItemBackgroundBorderless"
+                android:contentDescription="@string/dual_pane_toggle"
+                android:padding="5dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_dual_pane_24dp"
+                app:tint="?colorOnSurfaceVariant" />
+
+            <ImageButton
                 android:id="@+id/desktopMoreButton"
                 android:layout_width="32dp"
                 android:layout_height="32dp"
@@ -337,7 +348,7 @@
             android:id="@+id/desktopSelectionBar"
             android:layout_width="match_parent"
             android:layout_height="46dp"
-            android:background="?colorSecondaryContainer"
+            android:background="?colorPrimaryContainer"
             android:clickable="true"
             android:focusable="false"
             android:gravity="center_vertical"
@@ -349,14 +360,14 @@
 
             <ImageButton
                 android:id="@+id/desktopSelectionCloseButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/close"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/close_icon_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <TextView
                 android:id="@+id/desktopSelectionCountText"
@@ -367,19 +378,19 @@
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
-                android:textColor="?colorOnSecondaryContainer"
+                android:textColor="?colorOnPrimaryContainer"
                 android:textSize="14sp" />
 
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/desktopSelectionPickConfirmButton"
                 android:layout_width="wrap_content"
-                android:layout_height="30dp"
+                android:layout_height="32dp"
                 android:layout_marginEnd="6dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:visibility="gone"
                 app:cardBackgroundColor="?colorPrimary"
-                app:cardCornerRadius="15dp"
+                app:cardCornerRadius="16dp"
                 app:cardElevation="0dp"
                 app:strokeWidth="0dp">
 
@@ -398,80 +409,80 @@
 
             <ImageButton
                 android:id="@+id/desktopSelectionFavoriteButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/action_add_favorite"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_star_outline_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionCutButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cut"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/cut_icon_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionCopyButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/copy"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/copy_icon_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionRenameButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/rename"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/edit_icon"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionDeleteButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/delete"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/delete_icon_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionSelectAllButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/select_all"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_pdf_select_all_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
 
             <ImageButton
                 android:id="@+id/desktopSelectionMoreButton"
-                android:layout_width="32dp"
-                android:layout_height="32dp"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
                 android:background="?selectableItemBackgroundBorderless"
                 android:contentDescription="@string/menu_more_options"
-                android:padding="5dp"
+                android:padding="7dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/more_vertical_icon_control_normal_24dp"
-                app:tint="?colorOnSecondaryContainer" />
+                app:tint="?colorOnPrimaryContainer" />
         </LinearLayout>
     </FrameLayout>
 
@@ -486,7 +497,7 @@
         android:id="@+id/desktopPickBanner"
         android:layout_width="match_parent"
         android:layout_height="30dp"
-        android:background="?colorSecondaryContainer"
+        android:background="?colorPrimaryContainer"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingStart="16dp"
@@ -500,7 +511,7 @@
             android:ellipsize="end"
             android:fontFamily="sans-serif-medium"
             android:maxLines="1"
-            android:textColor="?colorOnSecondaryContainer"
+            android:textColor="?colorOnPrimaryContainer"
             android:textSize="12.5sp" />
     </LinearLayout>
 

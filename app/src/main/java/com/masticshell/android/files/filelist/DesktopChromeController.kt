@@ -76,6 +76,7 @@ class DesktopChromeController(
         fun onSearchClosed()
         fun onToggleViewTypeClicked()
         fun onSortButtonClicked()
+        fun onToggleDualPaneClicked()
         fun onMoreButtonClicked()
         fun onColumnHeaderClicked(by: FileSortOptions.By)
         fun onSelectionCloseClicked()
@@ -104,6 +105,12 @@ class DesktopChromeController(
     private val transfersPillView: View
     private var hasPasteFilesForLongClick: Boolean = false
     private var lastPasteHighlighted: Boolean? = null
+    private var activePopupMenu: PopupMenu? = null
+
+    fun dismissActivePopup() {
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+    }
 
     private var isNautilusLogicalVisible: Boolean = false
     private var isNautilusSelectionMode: Boolean = false
@@ -175,7 +182,9 @@ class DesktopChromeController(
         }
         binding.desktopNewFolderButton.setOnLongClickListener { anchor ->
             if (!anchor.isEnabled) return@setOnLongClickListener false
+            activePopupMenu?.dismiss()
             val popup = PopupMenu(anchor.context, anchor)
+            activePopupMenu = popup
             popup.menu.add(Menu.NONE, MENU_NEW_FOLDER, 0, R.string.desktop_context_new_folder)
             popup.menu.add(Menu.NONE, MENU_NEW_FILE, 1, R.string.desktop_context_new_file)
             popup.setOnMenuItemClickListener { item ->
@@ -191,6 +200,7 @@ class DesktopChromeController(
                     else -> false
                 }
             }
+            popup.setOnDismissListener { if (activePopupMenu === popup) activePopupMenu = null }
             popup.show()
             true
         }
@@ -199,7 +209,9 @@ class DesktopChromeController(
         binding.desktopPasteButton.setOnClickListener { listener.onPasteClicked() }
         binding.desktopPasteButton.setOnLongClickListener { anchor ->
             if (!hasPasteFilesForLongClick) return@setOnLongClickListener false
+            activePopupMenu?.dismiss()
             val popup = PopupMenu(anchor.context, anchor)
+            activePopupMenu = popup
             popup.menu.add(Menu.NONE, MENU_CLEAR_CLIPBOARD, 0, R.string.desktop_clear_clipboard)
             popup.setOnMenuItemClickListener { item ->
                 if (item.itemId == MENU_CLEAR_CLIPBOARD) {
@@ -209,6 +221,7 @@ class DesktopChromeController(
                     false
                 }
             }
+            popup.setOnDismissListener { if (activePopupMenu === popup) activePopupMenu = null }
             popup.show()
             true
         }
@@ -217,6 +230,11 @@ class DesktopChromeController(
         binding.desktopSearchButton.setOnClickListener { listener.onSearchButtonClicked() }
         binding.desktopViewToggleButton.setOnClickListener { listener.onToggleViewTypeClicked() }
         binding.desktopSortButton.setOnClickListener { listener.onSortButtonClicked() }
+        binding.desktopDualPaneButton.setOnClickListener { listener.onToggleDualPaneClicked() }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(
+            binding.desktopDualPaneButton,
+            ctx.getString(R.string.dual_pane_toggle)
+        )
         binding.desktopMoreButton.setOnClickListener { listener.onMoreButtonClicked() }
 
         binding.desktopSearchCloseButton.setOnClickListener {
@@ -268,8 +286,44 @@ class DesktopChromeController(
         nautilusClearButton.setOnClickListener { listener.onSelectionCloseClicked() }
     }
 
+    private var allowSidebarToggleButton: Boolean = true
+    private var allowTransfersPill: Boolean = true
+    private var allowDualPaneToggleButton: Boolean = true
+    private var lastAllowViewSort: Boolean = true
+    private var lastToolbarMode: DesktopInteractionLogic.DesktopToolbarMode =
+        DesktopInteractionLogic.DesktopToolbarMode.FULL
+
+    fun setPaneChromeCapabilities(
+        allowSidebarToggle: Boolean,
+        allowTransfers: Boolean,
+        allowDualPaneToggle: Boolean
+    ) {
+        allowSidebarToggleButton = allowSidebarToggle
+        allowTransfersPill = allowTransfers
+        allowDualPaneToggleButton = allowDualPaneToggle
+        if (!allowSidebarToggle) {
+            binding.desktopOpenSidebarButton.isVisible = false
+        }
+        if (!allowTransfers) {
+            binding.desktopTransfersContainer.isVisible = false
+        }
+        applyToolbarModeVisibility()
+    }
+
+    fun setActivePaneVisual(active: Boolean) {
+        binding.desktopToolbar.alpha = if (active) 1f else 0.78f
+    }
+
+    fun updateNautilusPillMaxWidth(paneWidthPx: Int) {
+        if (paneWidthPx <= 0) return
+        val d = ctx.resources.displayMetrics.density
+        val marginReserve = (48f * d).toInt()
+        val minW = (120f * d).toInt()
+        nautilusText.maxWidth = (paneWidthPx - marginReserve).coerceAtLeast(minW)
+    }
+
     fun setSidebarOpen(open: Boolean) {
-        binding.desktopOpenSidebarButton.isVisible = !open
+        binding.desktopOpenSidebarButton.isVisible = allowSidebarToggleButton && !open
     }
 
     fun updateHistoryButtons(canGoBack: Boolean, canGoForward: Boolean) {
@@ -294,8 +348,8 @@ class DesktopChromeController(
 
         val allowViewSort = destination == ExplorerDestination.DIRECTORY ||
             destination == ExplorerDestination.FAVORITES
-        binding.desktopViewToggleButton.isVisible = allowViewSort
-        binding.desktopSortButton.isVisible = allowViewSort
+        lastAllowViewSort = allowViewSort
+        applyToolbarModeVisibility()
 
         val isGrid = viewType == FileViewType.GRID
         binding.desktopViewToggleButton.setImageResource(
@@ -325,11 +379,17 @@ class DesktopChromeController(
 
     fun updateToolbarActions(
         state: DesktopInteractionLogic.ToolbarActionState,
-        showFullDirectActions: Boolean,
+        mode: DesktopInteractionLogic.DesktopToolbarMode,
         hasPasteFiles: Boolean
     ) {
         hasPasteFilesForLongClick = hasPasteFiles
-        if (!state.showDirectActions) {
+        lastToolbarMode = mode
+        applyToolbarModeVisibility()
+
+        if (!state.showDirectActions ||
+            mode == DesktopInteractionLogic.DesktopToolbarMode.COMPACT ||
+            mode == DesktopInteractionLogic.DesktopToolbarMode.ULTRA_COMPACT
+        ) {
             binding.desktopNewFolderButton.isVisible = false
             binding.desktopCutButton.isVisible = false
             binding.desktopCopyButton.isVisible = false
@@ -339,6 +399,7 @@ class DesktopChromeController(
             return
         }
 
+        val showFullDirectActions = mode == DesktopInteractionLogic.DesktopToolbarMode.FULL
         binding.desktopToolbarActionsDivider.isVisible = true
         binding.desktopNewFolderButton.isVisible = true
         applyActionEnabled(binding.desktopNewFolderButton, state.newFolderEnabled)
@@ -383,6 +444,17 @@ class DesktopChromeController(
         }
     }
 
+    private fun applyToolbarModeVisibility() {
+        val isCompactOrUltra = lastToolbarMode == DesktopInteractionLogic.DesktopToolbarMode.COMPACT ||
+            lastToolbarMode == DesktopInteractionLogic.DesktopToolbarMode.ULTRA_COMPACT
+        val isUltra = lastToolbarMode == DesktopInteractionLogic.DesktopToolbarMode.ULTRA_COMPACT
+        binding.desktopNavForwardButton.isVisible = !isCompactOrUltra
+        binding.desktopSearchButton.isVisible = !isUltra
+        binding.desktopViewToggleButton.isVisible = lastAllowViewSort && !isCompactOrUltra
+        binding.desktopSortButton.isVisible = lastAllowViewSort && !isCompactOrUltra
+        binding.desktopDualPaneButton.isVisible = allowDualPaneToggleButton && !isCompactOrUltra
+    }
+
     private fun applyActionEnabled(button: ImageButton, enabled: Boolean) {
         button.isEnabled = enabled
         button.alpha = if (enabled) 1f else 0.34f
@@ -402,7 +474,7 @@ class DesktopChromeController(
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = r
-            setColor(Color.WHITE)
+            setColor(0xFEFFFFFF.toInt())
         }
         return RippleDrawable(rippleColor, content, mask)
     }
@@ -462,9 +534,9 @@ class DesktopChromeController(
 
     fun updateTransfers(jobs: List<FileJobSnapshot>) {
         val hasJobs = jobs.isNotEmpty()
-        hasActiveTransfers = hasJobs
-        binding.desktopTransfersContainer.isVisible = hasJobs
-        if (!hasJobs) return
+        hasActiveTransfers = allowTransfersPill && hasJobs
+        binding.desktopTransfersContainer.isVisible = allowTransfersPill && hasJobs
+        if (!allowTransfersPill || !hasJobs) return
         val spinner = transfersPillView.findViewById<View>(R.id.transfersSpinner)
         val pausedIcon = transfersPillView.findViewById<ImageView>(R.id.transfersPausedIcon)
         val label = transfersPillView.findViewById<TextView>(R.id.transfersLabel)
@@ -655,13 +727,17 @@ class DesktopChromeController(
      * [rootOverlayHost] and returns a PopupMenu cleanly anchored to the cursor without restricted APIs.
      */
     fun createCursorAnchoredPopupMenu(rawX: Float, rawY: Float): PopupMenu {
+        activePopupMenu?.dismiss()
         val loc = IntArray(2)
         rootOverlayHost.getLocationOnScreen(loc)
         val localX = (rawX - loc[0]).toInt().coerceIn(0, (rootOverlayHost.width - 1).coerceAtLeast(0))
         val localY = (rawY - loc[1]).toInt().coerceIn(0, (rootOverlayHost.height - 1).coerceAtLeast(0))
         contextMenuAnchor.translationX = localX.toFloat()
         contextMenuAnchor.translationY = localY.toFloat()
-        return PopupMenu(rootOverlayHost.context, contextMenuAnchor, Gravity.START)
+        val popup = PopupMenu(rootOverlayHost.context, contextMenuAnchor, Gravity.START)
+        activePopupMenu = popup
+        popup.setOnDismissListener { if (activePopupMenu === popup) activePopupMenu = null }
+        return popup
     }
 
     private fun showKeyboard(view: View) {
@@ -679,7 +755,11 @@ class DesktopChromeController(
         private const val MENU_NEW_FILE = 2
         private const val MENU_CLEAR_CLIPBOARD = 3
 
-        fun createDragShadow(context: Context, files: List<FileItem>): View.DragShadowBuilder {
+        fun createDragShadow(
+            context: Context,
+            files: List<FileItem>,
+            isTouchDrag: Boolean = false
+        ): View.DragShadowBuilder {
             val d = context.resources.displayMetrics.density
             val label = if (files.size == 1) {
                 files.single().name
@@ -710,10 +790,23 @@ class DesktopChromeController(
             val hSpec = View.MeasureSpec.makeMeasureSpec((48 * d).toInt(), View.MeasureSpec.AT_MOST)
             pill.measure(wSpec, hSpec)
             pill.layout(0, 0, pill.measuredWidth, pill.measuredHeight)
+            val touchLiftPx = if (isTouchDrag) (34 * d).toInt() else 0
             return object : View.DragShadowBuilder(pill) {
                 override fun onProvideShadowMetrics(outShadowSize: Point, outShadowTouchPoint: Point) {
-                    outShadowSize.set(pill.measuredWidth, pill.measuredHeight)
-                    outShadowTouchPoint.set((18 * d).toInt().coerceAtMost(pill.measuredWidth / 2), pill.measuredHeight / 2)
+                    val totalH = pill.measuredHeight + touchLiftPx
+                    outShadowSize.set(pill.measuredWidth, totalH)
+                    if (isTouchDrag) {
+                        // Place touch point near bottom of padded shadow so pill floats cleanly above fingertip.
+                        outShadowTouchPoint.set(
+                            pill.measuredWidth / 2,
+                            (totalH - (6 * d).toInt()).coerceIn(0, totalH)
+                        )
+                    } else {
+                        outShadowTouchPoint.set(
+                            (18 * d).toInt().coerceAtMost(pill.measuredWidth / 2),
+                            pill.measuredHeight / 2
+                        )
+                    }
                 }
 
                 override fun onDrawShadow(canvas: Canvas) {

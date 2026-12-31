@@ -17,6 +17,11 @@
         android:visible="false" />
 
     <item
+        android:id="@+id/action_open_in_other_pane"
+        android:title="@string/dual_pane_open_in_other"
+        android:visible="false" />
+
+    <item
         android:id="@+id/action_open_location"
         android:title="@string/action_open_location"
         android:visible="false" />

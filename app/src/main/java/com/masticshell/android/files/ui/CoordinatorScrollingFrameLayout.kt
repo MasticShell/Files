@@ -24,10 +24,37 @@ import androidx.core.view.children
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import com.google.android.material.appbar.AppBarLayout.ScrollingViewBehavior
+import com.masticshell.android.files.R
 import com.masticshell.android.files.util.layoutInNavigation
 
 class CoordinatorScrollingFrameLayout : FrameLayout, AttachedBehavior {
     private var bottomInsets: WindowInsets? = null
+
+    /**
+     * Disabled when hosted inside Phone Dual-Panel mode so [FileListActivity] owns the top/bottom/IME
+     * inset boundary once and stacked panes never double-apply system bar or keyboard margins (BLK-2).
+     */
+    var handleWindowInsets: Boolean = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) {
+                bottomInsets = null
+                updatePadding(left = 0, right = 0)
+                val scrollingView = findScrollingView()
+                val scrollingChildView = scrollingView?.let { findChildView(it) }
+                for (childView in children) {
+                    if (childView != scrollingChildView && childView.id != R.id.trashUndoPill) {
+                        val lp = childView.layoutParams as? MarginLayoutParams
+                        if (lp != null && lp.bottomMargin != 0) {
+                            lp.bottomMargin = 0
+                            childView.layoutParams = lp
+                        }
+                    }
+                }
+            }
+            requestLayout()
+        }
 
     constructor(context: Context) : super(context)
 
@@ -52,6 +79,10 @@ class CoordinatorScrollingFrameLayout : FrameLayout, AttachedBehavior {
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        if (!handleWindowInsets) {
+            bottomInsets = null
+            return insets
+        }
         updatePadding(left = insets.systemWindowInsetLeft, right = insets.systemWindowInsetRight)
         bottomInsets = WindowInsetsCompat.Builder()
             .setSystemWindowInsets(Insets.of(0, 0, 0, insets.systemWindowInsetBottom))
@@ -62,7 +93,7 @@ class CoordinatorScrollingFrameLayout : FrameLayout, AttachedBehavior {
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val bottomInsets = bottomInsets
+        val bottomInsets = if (handleWindowInsets) bottomInsets else null
         if (bottomInsets != null) {
             val scrollingView = findScrollingView()
             val scrollingChildView = scrollingView?.let { findChildView(it) }
@@ -73,7 +104,7 @@ class CoordinatorScrollingFrameLayout : FrameLayout, AttachedBehavior {
                     } else {
                         scrollingView.updatePadding(bottom = bottomInsets.systemWindowInsetBottom)
                     }
-                } else {
+                } else if (childView.id != R.id.trashUndoPill) {
                     childView.updateLayoutParams<MarginLayoutParams> {
                         bottomMargin = bottomInsets.systemWindowInsetBottom
                     }
@@ -122,8 +153,9 @@ class CoordinatorScrollingFrameLayout : FrameLayout, AttachedBehavior {
             heightUsed: Int
         ): Boolean {
             var parentHeightMeasureSpec = parentHeightMeasureSpec
+            val shouldSubtractInsets = (child as? CoordinatorScrollingFrameLayout)?.handleWindowInsets != false
             @SuppressLint("RestrictedApi")
-            val parentInsets = parent.lastWindowInsets
+            val parentInsets = if (shouldSubtractInsets) parent.lastWindowInsets else null
             if (parentInsets != null) {
                 val parentHeightSize = (MeasureSpec.getSize(parentHeightMeasureSpec)
                     - parentInsets.systemWindowInsetTop - parentInsets.systemWindowInsetBottom)

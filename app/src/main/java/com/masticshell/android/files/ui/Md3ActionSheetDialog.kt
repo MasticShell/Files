@@ -251,11 +251,11 @@ class Md3ActionSheetDialog private constructor(private val context: Context) {
             if (isNight) 0xFF2B303B.toInt() else 0xFFE3EBF6.toInt()
         )
         val selectedBg = resolveColor(
-            com.google.android.material.R.attr.colorSecondaryContainer,
+            com.google.android.material.R.attr.colorPrimaryContainer,
             if (isNight) 0xFF004A77.toInt() else 0xFFC2E7FF.toInt()
         )
         val selectedFg = resolveColor(
-            com.google.android.material.R.attr.colorOnSecondaryContainer,
+            com.google.android.material.R.attr.colorOnPrimaryContainer,
             if (isNight) 0xFFC2E7FF.toInt() else 0xFF001D35.toInt()
         )
         val primaryColor = resolveColor(
@@ -821,13 +821,15 @@ class Md3ActionSheetDialog private constructor(private val context: Context) {
         val radii = floatArrayOf(tl, tl, tr, tr, br, br, bl, bl)
         val content = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(fillColor)
             cornerRadii = radii
+            setColor(fillColor)
         }
+        // API 23-28 (Huawei Android 8/9) requires cornerRadii BEFORE non-opaque mask color so
+        // GradientDrawable is never classified PixelFormat.OPAQUE (which renders a rectangular ripple).
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            setColor(Color.WHITE)
             cornerRadii = radii
+            setColor(0xFEFFFFFF.toInt())
         }
         return RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask)
     }

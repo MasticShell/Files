@@ -5,9 +5,10 @@
 
 package com.masticshell.android.files.trash
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import android.view.animation.LinearInterpolator
 import android.widget.TextView
@@ -16,15 +17,18 @@ import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.masticshell.android.files.R
 
 /**
- * Controls the 3-second floating Undo pill shown right after moving local files to Trash.
- * Uses a monotonic generation token so rapid Delete -> Undo -> Delete sequences can never
- * be hidden by a stale end-action from the previous dismiss animation.
+ * Controls the 5-second floating Undo pill shown right after moving local files to Trash.
+ * Auto-dismiss is driven by an explicit main-looper Handler timer (independent of system
+ * animator_duration_scale so Accessibility "Remove animations" or battery saver never
+ * dismiss the pill on frame 0), paired with a monotonic generation token.
  */
 class TrashUndoPillController(private val pillView: View) {
     private val messageText: TextView = pillView.findViewById(R.id.trashUndoMessage)
     private val undoButton: View = pillView.findViewById(R.id.trashUndoButton)
     private val countdownBar: View = pillView.findViewById(R.id.trashUndoCountdownBar)
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var dismissRunnable: Runnable? = null
     private var countdownAnimator: ObjectAnimator? = null
     private var pendingEntries: List<TrashEntry> = emptyList()
     private var undoAction: ((List<TrashEntry>) -> Unit)? = null
@@ -44,6 +48,20 @@ class TrashUndoPillController(private val pillView: View) {
                 action?.invoke(entries)
             }
         }
+        pillView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                cancelPendingDismiss()
+                countdownAnimator?.removeAllListeners()
+                countdownAnimator?.cancel()
+                countdownAnimator = null
+            }
+        })
+    }
+
+    private fun cancelPendingDismiss() {
+        dismissRunnable?.let { mainHandler.removeCallbacks(it) }
+        dismissRunnable = null
     }
 
     private fun setShowing(showing: Boolean) {
@@ -58,6 +76,7 @@ class TrashUndoPillController(private val pillView: View) {
         onUndo: (List<TrashEntry>) -> Unit
     ) {
         val currentGen = ++generation
+        cancelPendingDismiss()
         countdownAnimator?.removeAllListeners()
         countdownAnimator?.cancel()
         countdownAnimator = null
@@ -71,45 +90,53 @@ class TrashUndoPillController(private val pillView: View) {
         pillView.isVisible = true
         pillView.bringToFront()
         setShowing(true)
-        pillView.alpha = 0f
-        pillView.translationY = pillView.resources.displayMetrics.density * 24f
-        pillView.animate()
-            .alpha(1f)
-            .translationY(0f)
-            .setDuration(170L)
-            .setInterpolator(FastOutSlowInInterpolator())
-            .setListener(null)
-            .withEndAction {
-                if (generation == currentGen) {
-                    pillView.isVisible = true
-                    pillView.alpha = 1f
-                    pillView.translationY = 0f
+
+        val animatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+        if (animatorsEnabled) {
+            pillView.alpha = 0f
+            pillView.translationY = pillView.resources.displayMetrics.density * 24f
+            pillView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(170L)
+                .setInterpolator(FastOutSlowInInterpolator())
+                .setListener(null)
+                .withEndAction {
+                    if (generation == currentGen) {
+                        pillView.isVisible = true
+                        pillView.alpha = 1f
+                        pillView.translationY = 0f
+                    }
                 }
-            }
-            .start()
+                .start()
+        } else {
+            pillView.alpha = 1f
+            pillView.translationY = 0f
+        }
 
         countdownBar.pivotX = 0f
         countdownBar.scaleX = 1f
-        countdownAnimator = ObjectAnimator.ofFloat(countdownBar, View.SCALE_X, 1f, 0f).apply {
-            duration = DURATION_MS
-            interpolator = LinearInterpolator()
-            addListener(object : AnimatorListenerAdapter() {
-                private var cancelled = false
-                override fun onAnimationCancel(animation: Animator) {
-                    cancelled = true
-                }
-                override fun onAnimationEnd(animation: Animator) {
-                    if (!cancelled && generation == currentGen) {
-                        dismiss(immediate = false)
-                    }
-                }
-            })
-            start()
+        countdownBar.isVisible = animatorsEnabled
+        if (animatorsEnabled) {
+            countdownAnimator = ObjectAnimator.ofFloat(countdownBar, View.SCALE_X, 1f, 0f).apply {
+                duration = DURATION_MS
+                interpolator = LinearInterpolator()
+                start()
+            }
         }
+
+        val runnable = Runnable {
+            if (generation == currentGen) {
+                dismiss(immediate = false)
+            }
+        }
+        dismissRunnable = runnable
+        mainHandler.postDelayed(runnable, DURATION_MS)
     }
 
     fun dismiss(immediate: Boolean = false) {
         val currentGen = ++generation
+        cancelPendingDismiss()
         countdownAnimator?.removeAllListeners()
         countdownAnimator?.cancel()
         countdownAnimator = null
@@ -117,7 +144,7 @@ class TrashUndoPillController(private val pillView: View) {
         undoAction = null
         pillView.animate().setListener(null).withEndAction(null).cancel()
 
-        if (immediate || !pillView.isVisible) {
+        if (immediate || !pillView.isVisible || !ValueAnimator.areAnimatorsEnabled()) {
             pillView.isVisible = false
             pillView.alpha = 1f
             pillView.translationY = 0f
@@ -143,6 +170,6 @@ class TrashUndoPillController(private val pillView: View) {
     }
 
     companion object {
-        private const val DURATION_MS = 3000L
+        internal const val DURATION_MS = 5000L
     }
 }

@@ -10,7 +10,7 @@ import androidx.lifecycle.LiveData
 import java8.nio.file.Path
 
 class TrailLiveData : LiveData<TrailData>() {
-    fun navigateTo(lastState: Parcelable, path: Path) {
+    fun navigateTo(lastState: Parcelable?, path: Path) {
         val oldTrailData = value
         if (oldTrailData == null) {
             resetTo(path)

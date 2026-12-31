@@ -37,6 +37,13 @@ object DesktopInteractionLogic {
         val showType: Boolean
     )
 
+    enum class DesktopToolbarMode {
+        FULL,
+        STANDARD,
+        COMPACT,
+        ULTRA_COMPACT
+    }
+
     enum class ExplorerShortcutAction {
         COPY,
         CUT,
@@ -55,6 +62,13 @@ object DesktopInteractionLogic {
         REFRESH,
         TOGGLE_HIDDEN,
         TOGGLE_SIDEBAR,
+        TOGGLE_DUAL_PANE,
+        SWITCH_ACTIVE_PANE,
+        COPY_TO_OTHER_PANE,
+        MOVE_TO_OTHER_PANE,
+        SWAP_PANES,
+        MIRROR_PANE,
+        COMPARE_PANES,
         HISTORY_BACK,
         HISTORY_FORWARD,
         NAVIGATE_UP,
@@ -73,7 +87,8 @@ object DesktopInteractionLogic {
         val tabCount: Int = 1,
         val isTabsVisible: Boolean = true,
         val isTextFieldFocused: Boolean = false,
-        val isFocusInListOrRoot: Boolean = true
+        val isFocusInListOrRoot: Boolean = true,
+        val isDualPaneEnabled: Boolean = false
     )
 
     data class DragSourceItem(
@@ -185,13 +200,24 @@ object DesktopInteractionLogic {
 
     fun computeColumnVisibility(paneWidthDp: Int): DesktopColumnVisibility =
         DesktopColumnVisibility(
-            showSize = true,
+            showSize = paneWidthDp >= 320,
             showModified = paneWidthDp >= 460,
             showType = paneWidthDp >= 680
         )
 
     fun computeDesktopGridSpanCount(paneWidthDp: Int): Int =
-        (paneWidthDp / 168).coerceIn(3, 8)
+        when {
+            paneWidthDp < 240 -> 1
+            paneWidthDp < 420 -> 2
+            else -> (paneWidthDp / 168).coerceIn(3, 8)
+        }
+
+    fun computePhoneGridSpanCount(paneWidthDp: Int): Int =
+        when {
+            paneWidthDp < 300 -> 1
+            paneWidthDp < 500 -> 2
+            else -> (paneWidthDp / 168).coerceIn(3, 6)
+        }
 
     fun computeHomeFolderSpanCount(paneWidthDp: Int): Int =
         when {
@@ -248,6 +274,16 @@ object DesktopInteractionLogic {
                 ctx.destination == ExplorerDestination.DIRECTORY
             ExplorerShortcutAction.OPEN_SELECTED ->
                 isFileListDest && ctx.selectedCount == 1 && ctx.isFocusInListOrRoot
+            ExplorerShortcutAction.TOGGLE_DUAL_PANE ->
+                !ctx.isPickMode
+            ExplorerShortcutAction.SWITCH_ACTIVE_PANE ->
+                ctx.isDualPaneEnabled && !ctx.isPickMode && ctx.isFocusInListOrRoot
+            ExplorerShortcutAction.COPY_TO_OTHER_PANE,
+            ExplorerShortcutAction.MOVE_TO_OTHER_PANE,
+            ExplorerShortcutAction.SWAP_PANES,
+            ExplorerShortcutAction.MIRROR_PANE,
+            ExplorerShortcutAction.COMPARE_PANES ->
+                ctx.isDualPaneEnabled && !ctx.isPickMode
             ExplorerShortcutAction.ESCAPE,
             ExplorerShortcutAction.EDIT_PATH,
             ExplorerShortcutAction.SEARCH,
@@ -527,16 +563,29 @@ object DesktopInteractionLogic {
         )
     }
 
+    fun computeDesktopToolbarMode(
+        paneWidthDp: Int,
+        isSidebarOpen: Boolean,
+        hasActiveTransfers: Boolean
+    ): DesktopToolbarMode {
+        val effectiveWidthDp = paneWidthDp -
+            (if (hasActiveTransfers) 84 else 0) -
+            (if (!isSidebarOpen) 34 else 0)
+        return when {
+            effectiveWidthDp >= 570 -> DesktopToolbarMode.FULL
+            effectiveWidthDp >= 460 -> DesktopToolbarMode.STANDARD
+            effectiveWidthDp >= 260 -> DesktopToolbarMode.COMPACT
+            else -> DesktopToolbarMode.ULTRA_COMPACT
+        }
+    }
+
     fun computeToolbarActionVisibility(
         paneWidthDp: Int,
         isSidebarOpen: Boolean,
         hasActiveTransfers: Boolean
-    ): Boolean {
-        val effectiveWidthDp = paneWidthDp -
-            (if (hasActiveTransfers) 84 else 0) -
-            (if (!isSidebarOpen) 34 else 0)
-        return effectiveWidthDp >= 570
-    }
+    ): Boolean = computeDesktopToolbarMode(
+        paneWidthDp, isSidebarOpen, hasActiveTransfers
+    ) == DesktopToolbarMode.FULL
 
     fun computeStorageUsageFraction(freeBytes: Long, totalBytes: Long): Float? {
         if (totalBytes <= 0L) return null

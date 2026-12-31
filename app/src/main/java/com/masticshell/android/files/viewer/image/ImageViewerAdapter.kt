@@ -23,6 +23,7 @@ import java8.nio.file.attribute.BasicFileAttributes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.masticshell.android.files.R
 import com.masticshell.android.files.coil.fadeIn
 import com.masticshell.android.files.databinding.ImageViewerItemBinding
 import com.masticshell.android.files.file.MimeType
@@ -137,26 +138,7 @@ class ImageViewerAdapter(
     }
 
     private val ImageInfo.shouldUseLargeImageView: Boolean
-        get() {
-            // See BitmapFactory.cpp encodedFormatToString()
-            if (mimeType == MimeType.IMAGE_GIF) {
-                return false
-            }
-            if (width <= 0 || height <= 0) {
-                return false
-            }
-            // 4 bytes per pixel for ARGB_8888.
-            if (width * height * 4 > MAX_BITMAP_SIZE) {
-                return true
-            }
-            if (width > 2048 || height > 2048) {
-                val ratio = width.toFloat() / height
-                if (ratio < 0.5 || ratio > 2) {
-                    return true
-                }
-            }
-            return false
-        }
+        get() = shouldUseLargeImageView(width, height, mimeType == MimeType.IMAGE_GIF)
 
     private val SubsamplingScaleImageView.cropScale: Float
         get() {
@@ -172,7 +154,7 @@ class ImageViewerAdapter(
 
     private fun showError(binding: ImageViewerItemBinding, throwable: Throwable) {
         binding.progress.fadeOutUnsafe()
-        binding.errorText.text = throwable.toString()
+        binding.errorText.text = binding.root.context.getString(R.string.image_viewer_load_error)
         binding.errorText.fadeInUnsafe(true)
         binding.image.isVisible = false
         binding.largeImage.isVisible = false
@@ -180,7 +162,25 @@ class ImageViewerAdapter(
 
     companion object {
         // @see android.graphics.RecordingCanvas#MAX_BITMAP_SIZE
-        private const val MAX_BITMAP_SIZE = 100 * 1024 * 1024
+        private const val MAX_BITMAP_SIZE = 100L * 1024L * 1024L
+
+        @JvmStatic
+        internal fun shouldUseLargeImageView(width: Int, height: Int, isGif: Boolean): Boolean {
+            if (isGif || width <= 0 || height <= 0) {
+                return false
+            }
+            // 4 bytes per pixel for ARGB_8888 (64-bit math avoids 32-bit Int overflow on >=536MP images).
+            if (width.toLong() * height.toLong() * 4L > MAX_BITMAP_SIZE) {
+                return true
+            }
+            if (width > 2048 || height > 2048) {
+                val ratio = width.toFloat() / height
+                if (ratio < 0.5f || ratio > 2f) {
+                    return true
+                }
+            }
+            return false
+        }
     }
 
     class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root)

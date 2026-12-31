@@ -71,7 +71,7 @@ class DocumentTabBarAdapter(
         val bgColor = resolveAttrColor(
             context,
             if (item.isActive) {
-                com.google.android.material.R.attr.colorSecondaryContainer
+                com.google.android.material.R.attr.colorPrimaryContainer
             } else {
                 com.google.android.material.R.attr.colorSurfaceContainerHigh
             }
@@ -79,7 +79,7 @@ class DocumentTabBarAdapter(
         val fgColor = resolveAttrColor(
             context,
             if (item.isActive) {
-                com.google.android.material.R.attr.colorOnSecondaryContainer
+                com.google.android.material.R.attr.colorOnPrimaryContainer
             } else {
                 com.google.android.material.R.attr.colorOnSurfaceVariant
             }

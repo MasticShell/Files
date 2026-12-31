@@ -32,7 +32,10 @@ class DesktopContentCardLayout @JvmOverloads constructor(
 
     private val density = resources.displayMetrics.density
     val cornerRadiusPx: Float = 16f * density
-    val strokeWidthPx: Int = max(1, (1f * density + 0.5f).toInt())
+    private val defaultStrokeWidthPx: Int = max(1, (1f * density + 0.5f).toInt())
+    private val activeStrokeWidthPx: Int = max(defaultStrokeWidthPx, (1.5f * density + 0.5f).toInt())
+    var strokeWidthPx: Int = defaultStrokeWidthPx
+        private set
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -68,6 +71,22 @@ class DesktopContentCardLayout @JvmOverloads constructor(
         fillPaint.color = surfaceColor
         borderPaint.color = borderColor
         invalidate()
+    }
+
+    /**
+     * Updates active-pane border emphasis (1.5dp primary accent vs 1dp neutral hairline).
+     * Callers synchronize [ChromeTabStripDecoration.setActiveBorderStyle] + topMargin in lockstep
+     * so the concave Chrome tab fillet joint never shows a step or color seam (MAJ-5).
+     */
+    fun setActiveBorderStyle(active: Boolean, @ColorInt borderColor: Int): Boolean {
+        val nextWidth = if (active) activeStrokeWidthPx else defaultStrokeWidthPx
+        if (borderPaint.color == borderColor && strokeWidthPx == nextWidth) return false
+        borderPaint.color = borderColor
+        strokeWidthPx = nextWidth
+        borderPaint.strokeWidth = nextWidth.toFloat()
+        pathsDirty = true
+        invalidate()
+        return true
     }
 
     fun setActiveTabCutout(

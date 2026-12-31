@@ -63,6 +63,7 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     private var lastStatsRefreshAtMs: Long = 0L
     private var storageStatsJob: Job? = null
     private var cachedStorageStats: Map<String, StorageSpaceStats> = emptyMap()
+    private var activePopupMenu: androidx.appcompat.widget.PopupMenu? = null
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -153,14 +154,17 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
             navigateToHome()
             closeNavigationDrawer()
         }
+        attachDestinationContextMenu(binding.desktopHomeHeaderButton, ExplorerDestination.HOME)
         binding.homeHeaderButton.setOnClickListener {
             navigateToHome()
             closeNavigationDrawer()
         }
+        attachDestinationContextMenu(binding.homeHeaderButton, ExplorerDestination.HOME)
         binding.trashFooterButton.setOnClickListener {
             navigateToTrash()
             closeNavigationDrawer()
         }
+        attachDestinationContextMenu(binding.trashFooterButton, ExplorerDestination.TRASH)
         binding.settingsButton.setOnClickListener {
             launchIntent(SettingsActivity::class.createIntent())
             closeNavigationDrawer()
@@ -208,6 +212,11 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     }
 
     override fun onDestroyView() {
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+        if (this::adapter.isInitialized) {
+            adapter.dismissActivePopup()
+        }
         storageStatsJob?.cancel()
         storageStatsJob = null
         super.onDestroyView()
@@ -240,7 +249,7 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
                         isTrashDragHovered = false
                         updateTrashFooterState()
                     }
-                    listener.onDropFilesOnTrash(payload.files)
+                    listener.onDropFilesOnTrash(payload)
                     true
                 }
                 DragEvent.ACTION_DRAG_ENDED -> {
@@ -502,6 +511,64 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
         RemovableVolumePrefsStore.ejectVolume(requireContext())
     }
 
+    private fun attachDestinationContextMenu(view: View, destination: ExplorerDestination) {
+        view.setOnLongClickListener { v -> showDestinationOpenInOtherPanePopup(v, destination) }
+        view.setOnGenericMotionListener { v, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_BUTTON_PRESS -> {
+                    if (event.actionButton == android.view.MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == android.view.MotionEvent.BUTTON_STYLUS_PRIMARY
+                    ) {
+                        showDestinationOpenInOtherPanePopup(v, destination)
+                    } else {
+                        false
+                    }
+                }
+                android.view.MotionEvent.ACTION_BUTTON_RELEASE ->
+                    event.actionButton == android.view.MotionEvent.BUTTON_SECONDARY ||
+                        event.actionButton == android.view.MotionEvent.BUTTON_STYLUS_PRIMARY
+                else -> false
+            }
+        }
+    }
+
+    private fun showDestinationOpenInOtherPanePopup(
+        anchor: View,
+        destination: ExplorerDestination
+    ): Boolean {
+        if (listener.isPickMode) return false
+        activePopupMenu?.dismiss()
+        val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor)
+        activePopupMenu = popup
+        val labelRes = if (listener.isDualPaneEnabled) {
+            R.string.dual_pane_open_in_other
+        } else {
+            R.string.dual_pane_open_in_dual
+        }
+        popup.menu.add(android.view.Menu.NONE, 1, 0, labelRes)
+        popup.setOnMenuItemClickListener {
+            listener.openDestinationInOtherPane(destination)
+            closeNavigationDrawer()
+            true
+        }
+        popup.setOnDismissListener {
+            if (activePopupMenu === popup) activePopupMenu = null
+        }
+        popup.show()
+        return true
+    }
+
+    override val isDualPaneEnabled: Boolean
+        get() = listener.isDualPaneEnabled
+
+    override fun openPathInOtherPane(path: Path) {
+        listener.openPathInOtherPane(path)
+    }
+
+    override fun openDestinationInOtherPane(destination: ExplorerDestination) {
+        listener.openDestinationInOtherPane(destination)
+    }
+
     override fun onToggleDesktopSection(section: DesktopSidebarSection) {
         val ctx = context ?: return
         val nextCollapsed = !SidebarSectionPrefs.isCollapsed(ctx, section)
@@ -523,12 +590,12 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
     override fun canAcceptDropOnTrash(files: List<FileItem>): Boolean =
         listener.canAcceptDropOnTrash(files)
 
-    override fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {
-        listener.onDropFilesOnDirectory(files, targetPath)
+    override fun onDropFilesOnDirectory(payload: DesktopDragPayload, targetPath: Path) {
+        listener.onDropFilesOnDirectory(payload, targetPath)
     }
 
-    override fun onDropFilesOnTrash(files: List<FileItem>) {
-        listener.onDropFilesOnTrash(files)
+    override fun onDropFilesOnTrash(payload: DesktopDragPayload) {
+        listener.onDropFilesOnTrash(payload)
     }
 
     interface Listener {
@@ -536,20 +603,23 @@ class NavigationFragment : Fragment(), NavigationItem.Listener {
         val currentDestination: ExplorerDestination
         val isPickMode: Boolean get() = false
         val allowPickOnHome: Boolean get() = false
+        val isDualPaneEnabled: Boolean get() = false
         fun navigateTo(path: Path)
         fun navigateToRoot(path: Path)
         fun navigateToHome()
         fun navigateToFavorites()
         fun navigateToTrash()
         fun navigateToDefaultRoot()
+        fun openPathInOtherPane(path: Path) {}
+        fun openDestinationInOtherPane(destination: ExplorerDestination) {}
         fun observeCurrentPath(owner: LifecycleOwner, observer: (Path) -> Unit)
         fun observeCurrentDestination(owner: LifecycleOwner, observer: (ExplorerDestination) -> Unit)
         fun closeNavigationDrawer()
         fun toggleDesktopSidebar() {}
         fun canAcceptDropOnDirectory(files: List<FileItem>, targetPath: Path): Boolean = false
         fun canAcceptDropOnTrash(files: List<FileItem>): Boolean = false
-        fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {}
-        fun onDropFilesOnTrash(files: List<FileItem>) {}
+        fun onDropFilesOnDirectory(payload: DesktopDragPayload, targetPath: Path) {}
+        fun onDropFilesOnTrash(payload: DesktopDragPayload) {}
     }
 
     companion object {

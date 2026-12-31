@@ -59,6 +59,21 @@
             android:background="@drawable/file_item_grid_thumbnail_outline"
             android:duplicateParentState="true" />
 
+        <TextView
+            android:id="@+id/compareBadgeText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="start|top"
+            android:layout_margin="6dp"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:paddingStart="6dp"
+            android:paddingTop="1.5dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1.5dp"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
         <ImageView
             android:id="@+id/favoriteBadge"
             android:layout_width="18dp"
@@ -130,9 +145,11 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:breakStrategy="balanced"
             android:duplicateParentState="true"
-            android:ellipsize="end"
+            android:ellipsize="middle"
             android:gravity="center"
+            android:hyphenationFrequency="none"
             android:maxLines="2"
             android:textAppearance="?textAppearanceListItemSecondary" />
 

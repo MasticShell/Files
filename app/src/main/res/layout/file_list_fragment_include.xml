@@ -5,26 +5,38 @@
   ~ All Rights Reserved.
   -->
 
-<merge xmlns:android="http://schemas.android.com/apk/res/android">
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <androidx.drawerlayout.widget.DrawerLayout
-        android:id="@+id/drawerLayout"
-        android:layout_height="match_parent"
+    <!-- Zero-overhead wrapper in Single-Pane (radius=0, stroke=0, transparent); becomes rounded 16dp MD3 floating card in Phone Dual-Panel -->
+    <com.google.android.material.card.MaterialCardView
+        android:id="@+id/phonePaneCard"
         android:layout_width="match_parent"
-        android:fitsSystemWindows="true">
+        android:layout_height="match_parent"
+        app:cardBackgroundColor="@android:color/transparent"
+        app:cardCornerRadius="0dp"
+        app:cardElevation="0dp"
+        app:strokeWidth="0dp">
 
-        <com.masticshell.android.files.ui.IgnoreFitsSystemWindowsFullyDraggableDrawerContentLayout
+        <LinearLayout
+            android:id="@+id/phonePaneRootColumn"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:fitsSystemWindows="true">
+            android:orientation="vertical">
+
+            <include layout="@layout/file_list_fragment_phone_dual_header_include" />
+
+            <include layout="@layout/dual_pane_compare_banner_include" />
 
             <com.masticshell.android.files.ui.PersistentBarLayout
                 android:id="@+id/persistentBarLayout"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
                 android:fitsSystemWindows="true">
 
                 <androidx.coordinatorlayout.widget.CoordinatorLayout
+                    android:id="@+id/coordinatorLayout"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:fitsSystemWindows="true">
@@ -39,18 +51,6 @@
 
                 <include layout="@layout/file_list_fragment_speed_dial_include" />
             </com.masticshell.android.files.ui.PersistentBarLayout>
-        </com.masticshell.android.files.ui.IgnoreFitsSystemWindowsFullyDraggableDrawerContentLayout>
-
-        <!--
-          ~ We have to set android:fitsSystemWindows="true" here to prevent DrawerLayout from
-          ~ applying the window insets as margins for this view.
-          -->
-        <com.masticshell.android.files.ui.NavigationFrameLayout
-            android:id="@+id/navigationFragment"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="start"
-            android:background="?colorSurfaceContainer"
-            android:fitsSystemWindows="true" />
-    </androidx.drawerlayout.widget.DrawerLayout>
+        </LinearLayout>
+    </com.google.android.material.card.MaterialCardView>
 </merge>

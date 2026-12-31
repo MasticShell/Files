@@ -54,9 +54,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePaddingRelative
-import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.commit
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
@@ -81,12 +79,14 @@ import com.masticshell.android.files.analyzer.StorageAnalyzerActivity
 import com.masticshell.android.files.app.application
 import com.masticshell.android.files.app.clipboardManager
 import com.masticshell.android.files.compat.checkSelfPermissionCompat
+import com.masticshell.android.files.databinding.DualPaneCompareBannerIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentAppBarIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentBinding
 import com.masticshell.android.files.databinding.FileListFragmentBottomBarIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentContentIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentDesktopChromeIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentIncludeBinding
+import com.masticshell.android.files.databinding.FileListFragmentPhoneDualHeaderIncludeBinding
 import com.masticshell.android.files.databinding.FileListFragmentSpeedDialIncludeBinding
 import com.masticshell.android.files.databinding.HomeDashboardIncludeBinding
 import com.masticshell.android.files.databinding.TrashViewIncludeBinding
@@ -117,7 +117,6 @@ import com.masticshell.android.files.navigation.BookmarkDirectories
 import com.masticshell.android.files.navigation.BookmarkDirectory
 import com.masticshell.android.files.navigation.EditBookmarkDirectoryDialogActivity
 import com.masticshell.android.files.navigation.EditBookmarkDirectoryDialogFragment
-import com.masticshell.android.files.navigation.NavigationFragment
 import com.masticshell.android.files.navigation.NavigationRootMapLiveData
 import com.masticshell.android.files.navigation.StandardDirectoriesLiveData
 import com.masticshell.android.files.provider.archive.createArchiveRootPath
@@ -140,17 +139,15 @@ import com.masticshell.android.files.ui.AdaptiveTabLayoutManager
 import com.masticshell.android.files.ui.AppBarLayoutExpandHackListener
 import com.masticshell.android.files.ui.ChromeTabStripDecoration
 import com.masticshell.android.files.ui.CoordinatorAppBarLayout
+import com.masticshell.android.files.ui.CoordinatorScrollingFrameLayout
 import com.masticshell.android.files.ui.DesktopContentCardLayout
 import com.masticshell.android.files.ui.DesktopRightPaneLayout
-import com.masticshell.android.files.ui.DrawerLayoutOnBackPressedCallback
+import com.masticshell.android.files.ui.DesktopTabStripLayout
 import com.masticshell.android.files.ui.FixQueryChangeSearchView
-import com.masticshell.android.files.ui.NavigationFrameLayout
 import com.masticshell.android.files.ui.OverlayToolbarActionMode
 import com.masticshell.android.files.ui.PersistentBarLayout
 import com.masticshell.android.files.ui.PersistentBarLayoutToolbarActionMode
-import com.masticshell.android.files.ui.PersistentDrawerLayout
 import com.masticshell.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
-import com.masticshell.android.files.ui.SpeedDialViewOnBackPressedCallback
 import com.masticshell.android.files.ui.ThemedFastScroller
 import com.masticshell.android.files.ui.ToolbarActionMode
 import com.masticshell.android.files.util.DebouncedRunnable
@@ -196,7 +193,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     ConfirmDeleteFilesDialogFragment.Listener, CreateArchiveDialogFragment.Listener,
     RenameFileDialogFragment.Listener, CreateFileDialogFragment.Listener,
     CreateDirectoryDialogFragment.Listener, NavigateToPathDialogFragment.Listener,
-    NavigationFragment.Listener, ShowRequestAllFilesAccessRationaleDialogFragment.Listener,
+    ShowRequestAllFilesAccessRationaleDialogFragment.Listener,
     ShowRequestNotificationPermissionRationaleDialogFragment.Listener,
     ShowRequestNotificationPermissionInSettingsRationaleDialogFragment.Listener,
     ShowRequestStoragePermissionRationaleDialogFragment.Listener,
@@ -223,12 +220,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private val args by args<Args>()
     private val argsPath by lazy { args.intent.extraPath }
+    private val paneId: DualPaneLogic.PaneId get() = args.paneId
+    private val isPrimaryPane: Boolean get() = paneId == DualPaneLogic.PaneId.PRIMARY
+    private val dualPaneHost: DualPaneHost? get() = activity as? DualPaneHost
+    private val isDualPaneActive: Boolean
+        get() = dualPaneHost?.dualPaneViewModel?.isDualPaneEnabled == true
+    private val isActivePane: Boolean
+        get() = !isDualPaneActive || dualPaneHost?.dualPaneViewModel?.activePane == paneId
 
     private val viewModel by viewModels { { FileListViewModel() } }
 
     private lateinit var binding: Binding
-
-    private lateinit var navigationFragment: NavigationFragment
 
     private var menuBinding: MenuBinding? = null
 
@@ -240,11 +242,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private var chromeTabStripDecoration: ChromeTabStripDecoration? = null
 
+    private var phoneCompactTabAdapter: TabBarAdapter? = null
+
     private var isDesktopSplitLayout: Boolean = false
 
-    private var desktopSelectionBackCallback: OnBackPressedCallback? = null
+    private var suppressPasteClearOnFinish: Boolean = false
 
-    private var desktopPathEditBackCallback: OnBackPressedCallback? = null
+    private var initialPhoneRecyclerBottomPaddingPx: Int = 0
+
+    private var phoneFastScrollerInsetsListener: ScrollingViewOnApplyWindowInsetsListener? = null
+
+    private var phoneFastScroller: me.zhanghai.android.fastscroll.FastScroller? = null
+
+    private var lastCompareJumpCursor: Int = -1
+
+    private var activePopupMenu: androidx.appcompat.widget.PopupMenu? = null
 
     private var hasSyncedInitialSidebarState: Boolean = false
 
@@ -296,13 +308,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private lateinit var trashAdapter: TrashListAdapter
     private lateinit var trashUndoPillController: TrashUndoPillController
     private lateinit var tabBarAdapter: TabBarAdapter
-    private var navigationBackCallback: OnBackPressedCallback? = null
     private var lastBottomSystemInsetPx: Int = 0
     private var recentsJob: Job? = null
     private var favoritesJob: Job? = null
     private var trashRefreshJob: Job? = null
     private var pendingHighlightPath: Path? = null
-    override val allowPickOnHome: Boolean
+    val allowPickOnHome: Boolean
         get() = args.intent.getBooleanExtra(FileListActivity.EXTRA_PICK_START_ON_HOME, false)
     private val optimisticallyHiddenPaths = mutableSetOf<Path>()
     private val optimisticallyRestoredItems = LinkedHashMap<Path, FileItem>()
@@ -364,7 +375,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         super.onCreate(savedInstanceState)
 
         isDesktopSplitLayout = resources.getBoolean(R.bool.is_desktop_split_layout)
-        setHasOptionsMenu(!isDesktopSplitLayout)
+        setHasOptionsMenu(isPrimaryPane && !isDesktopSplitLayout && !isDualPaneActive)
     }
 
     override fun onCreateView(
@@ -381,53 +392,50 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
         isDesktopSplitLayout = resources.getBoolean(R.bool.is_desktop_split_layout)
         hasSyncedInitialSidebarState = false
-
-        if (savedInstanceState == null) {
-            navigationFragment = NavigationFragment()
-            childFragmentManager.commit { add(R.id.navigationFragment, navigationFragment) }
-        } else {
-            navigationFragment = childFragmentManager.findFragmentById(R.id.navigationFragment)
-                as NavigationFragment
-        }
-        navigationFragment.listener = this
         val activity = requireActivity() as AppCompatActivity
-        activity.setTitle(R.string.file_list_title)
+        if (isPrimaryPane) {
+            activity.setTitle(R.string.file_list_title)
+        }
 
         if (!isDesktopSplitLayout) {
             val mobileToolbar = binding.toolbar!!
             val mobileOverlayToolbar = binding.overlayToolbar!!
             val mobileAppBar = binding.appBarLayout!!
-            activity.setSupportActionBar(mobileToolbar)
+            if (isPrimaryPane && !isDualPaneActive) {
+                activity.setSupportActionBar(mobileToolbar)
+            }
             mobileToolbar.isBackInvokedCallbackEnabled = false
             overlayActionMode = OverlayToolbarActionMode(mobileOverlayToolbar, mobileToolbar)
             val contentLayoutInitialPaddingBottom = binding.contentLayout.paddingBottom
             mobileAppBar.addOnOffsetChangedListener { _, verticalOffset ->
-                binding.contentLayout.updatePaddingRelative(
-                    bottom = contentLayoutInitialPaddingBottom +
-                        mobileAppBar.totalScrollRange + verticalOffset
-                )
+                if (!isDualPaneActive) {
+                    binding.contentLayout.updatePaddingRelative(
+                        bottom = contentLayoutInitialPaddingBottom +
+                            mobileAppBar.totalScrollRange + verticalOffset
+                    )
+                }
             }
             mobileAppBar.syncBackgroundColorTo(mobileOverlayToolbar)
+            setupPhoneCompactDualHeader()
         } else {
             overlayActionMode = null
             binding.bottomBarLayout.fitsSystemWindows = false
             val colors = DesktopChromeColors.resolve(requireContext()).also {
                 desktopChromeColors = it
             }
-            binding.desktopRootOverlayHost?.setBackgroundColor(colors.windowBackdrop)
-            binding.persistentDrawerLayout?.setBackgroundColor(colors.windowBackdrop)
-            (binding.navigationFragment as? NavigationFrameLayout)
-                ?.setSurfaceColor(colors.windowBackdrop)
             binding.desktopContentCardLayout?.setCardColors(colors.cardSurface, colors.cardBorder)
             (binding.newTabButton as? MaterialCardView)
                 ?.setCardBackgroundColor(colors.inactiveTabHoverSurface)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 binding.newTabButton.defaultFocusHighlightEnabled = false
             }
+            val hostOverlay = dualPaneHost?.sharedDesktopRootOverlayHost
+                ?: (requireActivity().findViewById<View>(android.R.id.content) as FrameLayout)
+            val hostAnchor = dualPaneHost?.sharedDesktopContextMenuAnchor ?: binding.root
             desktopChrome = DesktopChromeController(
                 binding = binding.desktopChromeBinding!!,
-                rootOverlayHost = binding.desktopRootOverlayHost!!,
-                contextMenuAnchor = binding.desktopContextMenuAnchor!!,
+                rootOverlayHost = hostOverlay,
+                contextMenuAnchor = hostAnchor,
                 nautilusPill = binding.desktopNautilusPill!!,
                 nautilusText = binding.desktopNautilusText!!,
                 nautilusClearButton = binding.desktopNautilusClearButton!!,
@@ -437,10 +445,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             binding.breadcrumbLayout.canAcceptDropOnBreadcrumb = { files, targetPath ->
                 canAcceptDropOnDirectory(files, targetPath)
             }
-            binding.breadcrumbLayout.onDropFilesOnBreadcrumb = { files, targetPath ->
-                onDropFilesOnDirectory(files, targetPath)
+            binding.breadcrumbLayout.onDropFilesOnBreadcrumb = { payload, targetPath ->
+                onDropFilesOnDirectoryFromHost(payload, targetPath)
             }
         }
+        setupCompareBannerUi()
 
         bottomActionMode = PersistentBarLayoutToolbarActionMode(
             binding.persistentBarLayout, binding.bottomBarLayout, binding.bottomToolbar
@@ -460,11 +469,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.recyclerView.adapter = adapter
         val fastScroller = ThemedFastScroller.create(binding.recyclerView)
         if (!isDesktopSplitLayout) {
-            binding.recyclerView.setOnApplyWindowInsetsListener(
-                ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
-            )
+            phoneFastScroller = fastScroller
+            initialPhoneRecyclerBottomPaddingPx = binding.recyclerView.paddingBottom
+            val listener = ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
+            phoneFastScrollerInsetsListener = listener
+            binding.recyclerView.setOnApplyWindowInsetsListener(listener)
+            val widthListener = View.OnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+                if ((right - left) != (oldRight - oldLeft) &&
+                    isAdded &&
+                    view != null &&
+                    viewModel.viewType == FileViewType.GRID
+                ) {
+                    updateSpanCount()
+                }
+            }
+            phoneRecyclerWidthListener = widthListener
+            binding.recyclerView.addOnLayoutChangeListener(widthListener)
         }
         setupDesktopEmptySpacePointerHandlers()
+        setupPaneContainerDragDrop()
         binding.speedDialView?.let { speedDial ->
             speedDial.inflate(R.menu.file_list_speed_dial)
             speedDial.setOnActionSelectedListener {
@@ -610,18 +633,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
         }
         binding.tabBarRecyclerView.adapter = tabBarAdapter
+        setupTabStripDragHover(binding.tabBarRecyclerView)
         binding.newTabButton.setOnClickListener { openNewHomeTab() }
 
         if (isDesktopSplitLayout) {
-            setupDesktopWindowInsetsAndMetrics()
+            setupDesktopPaneLayoutObserver()
         } else {
             ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout) { _, insets ->
-                val sysBottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+                val sysBottom = if (isDualPaneActive) {
+                    0
+                } else {
+                    insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+                }
                 lastBottomSystemInsetPx = sysBottom
                 val d = resources.displayMetrics.density
-                homeController.setBottomPadding((32 * d).roundToInt() + sysBottom)
+                homeController.setBottomPadding(
+                    ((if (isDualPaneActive) 12 else 32) * d).roundToInt() + sysBottom
+                )
                 binding.trashBinding.trashRecyclerView.updatePaddingRelative(
-                    bottom = (32 * d).roundToInt() + sysBottom
+                    bottom = ((if (isDualPaneActive) 12 else 32) * d).roundToInt() + sysBottom
                 )
                 updateUndoPillMargins()
                 insets
@@ -629,33 +659,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
 
         val viewLifecycleOwner = viewLifecycleOwner
-        val backCallback = object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() {
-                handleNavigationBack()
-            }
-        }
-        navigationBackCallback = backCallback
-        addOnBackPressedCallback(backCallback)
+        // Back dispatch is owned centrally by FileListActivity (BLK-8) — zero competing callbacks!
         viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
         viewModel.searchStateLiveData.observe(viewLifecycleOwner) { updateBackCallbackEnabled() }
-        overlayActionMode?.let { addOnBackPressedCallback(it.onBackPressedCallback) }
-        binding.speedDialView?.let { addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(it)) }
-        binding.drawerLayout?.let {
-            addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
-        }
-        if (isDesktopSplitLayout) {
-            desktopSelectionBackCallback = object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() {
-                    viewModel.clearSelectedFiles()
-                }
-            }.also { addOnBackPressedCallback(it) }
-            desktopPathEditBackCallback = object : OnBackPressedCallback(false) {
-                override fun handleOnBackPressed() {
-                    desktopChrome?.exitPathEditMode()
-                    isEnabled = false
-                }
-            }.also { addOnBackPressedCallback(it) }
-        }
 
         if (!viewModel.hasTrail) {
             var path = argsPath
@@ -770,9 +776,48 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) {
             binding.breadcrumbLayout.setData(it)
         }
-        if (binding.persistentDrawerLayout != null) {
-            viewModel.isDesktopSidebarOpenLiveData.observe(viewLifecycleOwner) {
-                onPersistentDrawerOpenChanged(it)
+        dualPaneHost?.dualPaneViewModel?.let { dpVm ->
+            if (isDesktopSplitLayout) {
+                dpVm.isDesktopSidebarOpenLiveData.observe(viewLifecycleOwner) {
+                    onPersistentDrawerOpenChanged(it)
+                }
+                dpVm.desktopViewportStateLiveData.observe(viewLifecycleOwner) { vp ->
+                    val compactChanged = vp.isChromeCompactForIme != isChromeCompactForIme
+                    isChromeCompactForIme = vp.isChromeCompactForIme
+                    if (compactChanged && desktopChrome != null) {
+                        updateDesktopChromeHeaderAndColumns()
+                        updateDesktopNautilusPill()
+                    }
+                    if (!vp.isLayoutDragInProgress && pendingDesktopMetricsAfterSettle) {
+                        onDesktopLayoutSettled()
+                    }
+                }
+            }
+            dpVm.isDualPaneEnabledLiveData.observe(viewLifecycleOwner) { enabled ->
+                applyDualPaneVisualState(enabled)
+            }
+            dpVm.activePaneLiveData.observe(viewLifecycleOwner) {
+                applyActivePaneVisualState()
+                updateBottomToolbar()
+                updateCompareBannerUi()
+            }
+            dpVm.isCompareModeLiveData.observe(viewLifecycleOwner) { compareOn ->
+                if (compareOn) {
+                    pushCompareEntriesToHost()
+                } else {
+                    adapter.updateCompareStatuses(emptyMap())
+                    lastCompareJumpCursor = -1
+                }
+                updateCompareBannerUi()
+            }
+            dpVm.compareResultLiveData.observe(viewLifecycleOwner) { result ->
+                val summary = if (paneId == DualPaneLogic.PaneId.PRIMARY) {
+                    result?.primary
+                } else {
+                    result?.secondary
+                }
+                adapter.updateCompareStatuses(summary?.statusByKey.orEmpty())
+                updateCompareBannerUi()
             }
         }
         viewModel.viewSortPathSpecificLiveData.observe(viewLifecycleOwner) {
@@ -814,17 +859,26 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 }
             }
+            phoneCompactTabAdapter?.submit(tabs, idx) {
+                if (isAdded && idx in 0 until (phoneCompactTabAdapter?.itemCount ?: 0)) {
+                    binding.phoneDualHeaderBinding?.paneCompactTabsRecyclerView?.scrollToPosition(idx)
+                }
+            }
+            binding.phoneDualHeaderBinding?.paneCompactTabsRecyclerView?.isVisible =
+                !isDesktopSplitLayout && isDualPaneActive
             desktopChrome?.updateHistoryButtons(
                 viewModel.canGoBackInHistory,
                 viewModel.canGoForwardInHistory
             )
+            publishPaneSnapshotToHost()
         }
         viewModel.activeTabIndexLiveData.observe(viewLifecycleOwner) { idx ->
             chromeTabStripDecoration?.activePosition = idx
             if (isDesktopSplitLayout) {
                 syncDesktopActiveTabCutout()
             }
-            tabBarAdapter.submit(viewModel.tabsLiveData.value.orEmpty(), idx) {
+            val curTabs = viewModel.tabsLiveData.value.orEmpty()
+            tabBarAdapter.submit(curTabs, idx) {
                 if (isAdded && idx in 0 until tabBarAdapter.itemCount) {
                     binding.tabBarRecyclerView.scrollToPosition(idx)
                 }
@@ -836,10 +890,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 }
             }
+            phoneCompactTabAdapter?.submit(curTabs, idx) {
+                if (isAdded && idx in 0 until (phoneCompactTabAdapter?.itemCount ?: 0)) {
+                    binding.phoneDualHeaderBinding?.paneCompactTabsRecyclerView?.scrollToPosition(idx)
+                }
+            }
             desktopChrome?.updateHistoryButtons(
                 viewModel.canGoBackInHistory,
                 viewModel.canGoForwardInHistory
             )
+            publishPaneSnapshotToHost()
         }
         Settings.SHOW_TABS_ON_PHONE.observe(viewLifecycleOwner) { updateTabBarVisibility() }
         FavoritesStore.urisLiveData.observe(viewLifecycleOwner) { uris ->
@@ -890,28 +950,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         updateTabBarVisibility()
+        applyDualPaneVisualState(isDualPaneActive)
+        applyActivePaneVisualState()
         if (isDesktopSplitLayout && viewModel.isSearchViewExpanded) {
             desktopChrome?.openSearch(viewModel.searchViewQuery)
         }
 
-        if (savedInstanceState == null &&
-            args.intent.getBooleanExtra(FileListActivity.EXTRA_OPEN_TRANSFERS, false)
-        ) {
-            binding.root.post {
-                if (isAdded) {
-                    FileJobsDialog.show(requireContext(), viewLifecycleOwner)
-                }
+        // Lazy, throttled Trash purge strictly on PRIMARY pane (BLK-7).
+        if (isPrimaryPane) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                TrashManager.purgeExpiredIfNeeded(appContext, Settings.getTrashRetentionDaysValue())
             }
         }
-
-        // Lazy, throttled Trash purge (zero I/O if trash_index.json does not exist).
-        viewLifecycleOwner.lifecycleScope.launch {
-            TrashManager.purgeExpiredIfNeeded(appContext, Settings.getTrashRetentionDaysValue())
-        }
+        publishPaneSnapshotToHost()
     }
 
     override fun onDestroyView() {
         debouncedSearchRunnable.cancel()
+        cancelPaneDragHover()
+        activePopupMenu?.dismiss()
+        activePopupMenu = null
+        desktopChrome?.dismissActivePopup()
         pendingDesktopMetricsRunnable?.let { binding.desktopRightPane?.removeCallbacks(it) }
         pendingDesktopMetricsRunnable = null
         pendingDesktopMetricsAfterSettle = false
@@ -925,21 +984,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         trashRefreshJob?.cancel()
         volumeSpaceJob?.cancel()
         pathResolveJob?.cancel()
-        binding.persistentDrawerLayout?.let { drawer ->
-            drawer.onBeforeContentMeasure = null
-            drawer.onDrawerOpenStateSettled = null
-            drawer.isTouchSwipeEnabled = false
-            drawer.edgeOpenInsetPx = 0
-            ViewCompat.setOnApplyWindowInsetsListener(drawer, null)
-        }
         binding.desktopRightPane?.onBeforeDraw = null
+        binding.tabBarRecyclerView.setOnDragListener(null)
+        binding.phoneDualHeaderBinding?.paneCompactTabsRecyclerView?.setOnDragListener(null)
+        binding.contentLayout.setOnDragListener(null)
         ViewCompat.setOnApplyWindowInsetsListener(binding.contentLayout, null)
         binding.breadcrumbLayout.onEmptyAreaClick = null
         binding.breadcrumbLayout.canAcceptDropOnBreadcrumb = null
         binding.breadcrumbLayout.onDropFilesOnBreadcrumb = null
+        binding.recyclerView.adapter = null
+        binding.tabBarRecyclerView.adapter = null
+        binding.phoneDualHeaderBinding?.paneCompactTabsRecyclerView?.adapter = null
+        appBarExpandHackListener?.let { binding.appBarLayout?.removeOnOffsetChangedListener(it) }
+        appBarExpandHackListener = null
         chromeTabStripDecoration = null
         desktopChromeColors = null
         desktopChrome = null
+        phoneCompactTabAdapter = null
+        phoneFastScrollerInsetsListener = null
+        phoneRecyclerWidthListener?.let { binding.recyclerView.removeOnLayoutChangeListener(it) }
+        phoneRecyclerWidthListener = null
+        phoneFastScroller = null
         menuBinding = null
         overlayActionMode = null
         if (this::trashUndoPillController.isInitialized) {
@@ -952,11 +1017,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     override fun onResume() {
         super.onResume()
 
-        if (!viewModel.isNotificationPermissionRequested) {
-            ensureStorageAccess()
-        }
-        if (!viewModel.isStorageAccessRequested) {
-            ensureNotificationPermission()
+        // Single-owner permission requests strictly on PRIMARY pane (BLK-7).
+        if (isPrimaryPane) {
+            if (!viewModel.isNotificationPermissionRequested) {
+                ensureStorageAccess()
+            }
+            if (!viewModel.isStorageAccessRequested) {
+                ensureNotificationPermission()
+            }
         }
         updateTabBarVisibility()
         when (viewModel.destination) {
@@ -973,12 +1041,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
         super.onCreateOptionsMenu(menu, inflater)
-        if (isDesktopSplitLayout) return
+        if (isDesktopSplitLayout || !isPrimaryPane || isDualPaneActive) return
 
         menuBinding = MenuBinding.inflate(menu, inflater)
         setUpSearchView()
         setUpTransfersActionView()
         updateTransfersActionItem(FileJobService.activeJobsLiveData.value.orEmpty())
+        updateDualPaneMenuItemVisibility()
     }
 
     private fun setUpTransfersActionView() {
@@ -996,6 +1065,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val mb = menuBinding ?: return
         val hasJobs = jobs.isNotEmpty()
         mb.transfersItem.isVisible = hasJobs
+        updateDualPaneMenuItemVisibility()
         if (!hasJobs) return
         val actionView = mb.transfersItem.actionView ?: return
         val spinner = actionView.findViewById<View>(R.id.transfersSpinner)
@@ -1117,7 +1187,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             stopSearchAndRestoreImmediately()
             updateBackCallbackEnabled()
         }
+        dualPaneHost?.onFragmentSearchCollapsed(paneId)
     }
+
+    fun isSearchExpandedOrSearching(): Boolean = isSearchActive()
 
     private fun stopSearchAndRestoreImmediately() {
         val wasSearching = viewModel.searchState.isSearching
@@ -1145,6 +1218,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         binding.emptyView.isVisible = visible.isEmpty()
                         binding.progress.isVisible = false
                         binding.swipeRefreshLayout.isRefreshing = false
+                        if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true) {
+                            pushCompareEntriesToHost()
+                        }
                     }
                 }
             }
@@ -1177,19 +1253,35 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateViewSortMenuItems()
         updateSelectAllMenuItem()
         updateShowHiddenFilesMenuItem()
+        updateDualPaneMenuItemVisibility()
+    }
+
+    private fun updateDualPaneMenuItemVisibility() {
+        val mb = menuBinding ?: return
+        val hasJobs = FileJobService.activeJobsLiveData.value.orEmpty().isNotEmpty()
+        val widthDp = resources.configuration.screenWidthDp
+        mb.dualPaneItem.isVisible = viewModel.pickOptions == null &&
+            !hasJobs &&
+            !viewModel.isSearchViewExpanded &&
+            widthDp >= 340
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
             android.R.id.home -> {
-                binding.drawerLayout?.openDrawer(GravityCompat.START)
-                if (binding.persistentDrawerLayout != null) {
-                    viewModel.toggleDesktopSidebar()
+                if (isDesktopSplitLayout) {
+                    dualPaneHost?.toggleDesktopSidebar()
+                } else {
+                    dualPaneHost?.openMobileDrawer()
                 }
                 true
             }
             R.id.action_transfers -> {
-                FileJobsDialog.show(requireContext(), viewLifecycleOwner)
+                dualPaneHost?.openTransfersDialog()
+                true
+            }
+            R.id.action_dual_pane -> {
+                dualPaneHost?.toggleDualPane()
                 true
             }
             R.id.action_view_sort -> {
@@ -1291,6 +1383,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val pickOptions = viewModel.pickOptions
         val canSelectAll = pickOptions == null || pickOptions.allowMultiple
         val showHidden = Settings.FILE_LIST_SHOW_HIDDEN_FILES.valueCompat
+        val isDesktopCompactToolbar = isDesktopSplitLayout &&
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = computeEstimatedDesktopPaneWidthDp(dualPaneHost?.isDesktopSidebarOpen() ?: true),
+                isSidebarOpen = if (isPrimaryPane) (dualPaneHost?.isDesktopSidebarOpen() ?: true) else true,
+                hasActiveTransfers = desktopChrome?.hasActiveTransfers == true
+            ).let {
+                it == DesktopInteractionLogic.DesktopToolbarMode.COMPACT ||
+                    it == DesktopInteractionLogic.DesktopToolbarMode.ULTRA_COMPACT
+            }
         val title = lastTitleText?.takeIf { it.isNotBlank() }
             ?: getString(R.string.menu_more_options)
         com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
@@ -1318,6 +1419,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     iconRes = R.drawable.ic_pdf_open_in_new_24dp,
                     onClick = { newTask() }
                 )
+                if (pickOptions == null) {
+                    action(
+                        titleRes = if (isDualPaneActive) R.string.dual_pane_exit else R.string.dual_pane_toggle_short,
+                        iconRes = R.drawable.ic_dual_pane_24dp,
+                        onClick = { dualPaneHost?.toggleDualPane() }
+                    )
+                }
+                if ((!isDesktopSplitLayout && isDualPaneActive) || isDesktopCompactToolbar) {
+                    action(
+                        titleRes = R.string.file_list_action_view_sort,
+                        iconRes = R.drawable.sort_icon_control_normal_24dp,
+                        onClick = { showViewSortDialog() }
+                    )
+                }
             }
             .section(R.string.file_list_menu_selection_section)
             .group {
@@ -1337,10 +1452,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             .section(R.string.file_list_menu_folder_section)
             .group {
-                if (isDesktopSplitLayout && pickOptions == null &&
+                if ((isDesktopSplitLayout || isDualPaneActive) && pickOptions == null &&
                     viewModel.destination == ExplorerDestination.DIRECTORY &&
                     !viewModel.currentPath.fileSystem.isReadOnly
                 ) {
+                    if (isDesktopCompactToolbar && viewModel.pasteState.files.isNotEmpty()) {
+                        action(
+                            titleRes = R.string.paste,
+                            iconRes = R.drawable.paste_icon_control_normal_24dp,
+                            onClick = { pasteFiles(viewModel.currentPath) }
+                        )
+                    }
                     action(
                         titleRes = R.string.desktop_context_new_folder,
                         iconRes = R.drawable.ic_create_new_folder_24dp,
@@ -1384,8 +1506,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun showOverlayMoreOptionsDialog() {
         val files = viewModel.selectedFiles
         val pickOptions = viewModel.pickOptions
+        val ctx = requireContext()
         val title = getString(R.string.file_list_select_title_format, files.size)
-        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(ctx)
             .title(title)
             .group {
                 if (pickOptions != null) {
@@ -1397,6 +1520,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         )
                     }
                 } else {
+                    if (files.isNotEmpty() && (isDualPaneActive || isDesktopSplitLayout)) {
+                        val allFav = FavoritesStore.areAllFavorites(ctx, files)
+                        action(
+                            titleRes = if (allFav) R.string.action_remove_favorite else R.string.action_add_favorite,
+                            iconRes = if (allFav) R.drawable.ic_star_filled_control_normal_24dp else R.drawable.ic_star_outline_control_normal_24dp,
+                            onClick = { toggleFavoritesForSelection(viewModel.selectedFiles) }
+                        )
+                    }
+                    if (files.size == 1 && !files.single().path.fileSystem.isReadOnly) {
+                        action(
+                            titleRes = R.string.rename,
+                            iconRes = R.drawable.edit_icon,
+                            onClick = { viewModel.selectedFiles.singleOrNull()?.let { showRenameFileDialog(it) } }
+                        )
+                    }
                     if (files.all { it.isArchiveFile }) {
                         action(
                             titleRes = R.string.file_list_select_action_extract,
@@ -1657,7 +1795,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 when {
                     desktopChrome?.isPathEditActive == true -> {
                         desktopChrome?.exitPathEditMode()
-                        desktopPathEditBackCallback?.isEnabled = false
+                        updateBackCallbackEnabled()
                         true
                     }
                     selected.isNotEmpty() -> {
@@ -1688,15 +1826,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 true
             }
             DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_SIDEBAR -> {
-                if (binding.persistentDrawerLayout != null) {
-                    viewModel.toggleDesktopSidebar()
+                if (isDesktopSplitLayout) {
+                    dualPaneHost?.toggleDesktopSidebar()
                     true
                 } else {
-                    val drawer = binding.drawerLayout ?: return false
-                    if (drawer.isDrawerOpen(GravityCompat.START)) {
-                        drawer.closeDrawer(GravityCompat.START)
+                    val host = dualPaneHost ?: return false
+                    if (host.isMobileDrawerOpen()) {
+                        host.closeMobileDrawer()
                     } else {
-                        drawer.openDrawer(GravityCompat.START)
+                        host.openMobileDrawer()
                     }
                     true
                 }
@@ -1777,6 +1915,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 openFile(item)
                 true
             }
+            DesktopInteractionLogic.ExplorerShortcutAction.TOGGLE_DUAL_PANE,
+            DesktopInteractionLogic.ExplorerShortcutAction.SWITCH_ACTIVE_PANE,
+            DesktopInteractionLogic.ExplorerShortcutAction.COPY_TO_OTHER_PANE,
+            DesktopInteractionLogic.ExplorerShortcutAction.MOVE_TO_OTHER_PANE,
+            DesktopInteractionLogic.ExplorerShortcutAction.SWAP_PANES,
+            DesktopInteractionLogic.ExplorerShortcutAction.MIRROR_PANE,
+            DesktopInteractionLogic.ExplorerShortcutAction.COMPARE_PANES -> false
         }
     }
 
@@ -1810,16 +1955,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onPersistentDrawerOpenChanged(open: Boolean) {
-        val animate = hasSyncedInitialSidebarState
         hasSyncedInitialSidebarState = true
-        binding.persistentDrawerLayout?.let {
-            if (open) {
-                it.openDrawer(GravityCompat.START, animate)
-            } else {
-                it.closeDrawer(GravityCompat.START, animate)
-            }
-            ViewCompat.requestApplyInsets(it)
-        }
         desktopChrome?.setSidebarOpen(open)
         if (this::homeController.isInitialized) {
             homeController.setCollectionsVisible(!isDesktopSplitLayout || !open)
@@ -1834,6 +1970,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun onCurrentPathChanged(path: Path) {
         if (!viewModel.isNavigatingHistory) {
             pendingHistoryFailureToast = false
+        }
+        if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true) {
+            dualPaneHost?.dualPaneViewModel?.clearPaneCompareEntries(paneId)
         }
         updateOverlayToolbar()
         updateBottomToolbar()
@@ -1856,11 +1995,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 "Opened folder: ${path.toUserFriendlyString()}"
             )
         }
+        publishPaneSnapshotToHost()
     }
 
     private fun onSearchViewExpandedChanged(expanded: Boolean) {
         updateViewSortMenuItems()
+        updateDualPaneMenuItemVisibility()
         updateBackCallbackEnabled()
+        publishPaneSnapshotToHost()
     }
 
     private fun onFileListChanged(stateful: Stateful<List<FileItem>>) {
@@ -1901,6 +2043,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         isDesktopListFailedEmpty = stateful is Failure && !hasFiles
         when {
             stateful is Failure -> {
+                if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true) {
+                    dualPaneHost?.dualPaneViewModel?.clearPaneCompareEntries(paneId)
+                }
                 setChromeSubtitle(getString(R.string.error))
                 updateDesktopStatusLeft(visibleFiles.orEmpty())
                 if (pendingHistoryFailureToast) {
@@ -1974,6 +2119,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 (histScroll ?: viewModel.pendingState)?.let { layoutManager.onRestoreInstanceState(it) }
             }
         }
+        publishPaneSnapshotToHost()
+        if (stateful is Success && dualPaneHost?.dualPaneViewModel?.isCompareMode == true) {
+            pushCompareEntriesToHost()
+        }
     }
 
     private fun getSubtitle(files: List<FileItem>): String {
@@ -2010,7 +2159,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         updateDesktopChromeHeaderAndColumns()
     }
 
-    private fun updateSpanCount(targetSidebarOpen: Boolean = viewModel.isDesktopSidebarOpen) {
+    private fun updateSpanCount(
+        targetSidebarOpen: Boolean = dualPaneHost?.isDesktopSidebarOpen() ?: true
+    ) {
         val targetSpans = when (viewModel.viewType) {
             FileViewType.LIST -> 1
             FileViewType.GRID -> {
@@ -2018,8 +2169,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     val widthDp = computeEstimatedDesktopPaneWidthDp(targetSidebarOpen)
                     DesktopInteractionLogic.computeDesktopGridSpanCount(widthDp)
                 } else {
-                    val widthDp = resources.configuration.screenWidthDp
-                    (widthDp / 180).coerceAtLeast(2)
+                    val measuredPx = binding.recyclerView.width
+                    val widthDp = if (measuredPx > 0) {
+                        (measuredPx / resources.displayMetrics.density).roundToInt()
+                    } else {
+                        val screenDp = resources.configuration.screenWidthDp
+                        val isSideBySide = isDualPaneActive &&
+                            (resources.configuration.orientation ==
+                                android.content.res.Configuration.ORIENTATION_LANDSCAPE ||
+                                screenDp >= 600)
+                        if (isSideBySide) {
+                            ((screenDp - 60) / 2).coerceAtLeast(180)
+                        } else {
+                            screenDp
+                        }
+                    }
+                    DesktopInteractionLogic.computePhoneGridSpanCount(widthDp)
                 }
             }
         }
@@ -2127,6 +2292,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         setChromeSubtitle(getSubtitle(files))
         updateDesktopStatusLeft(files)
         binding.emptyView.isVisible = files.isEmpty() && !binding.progress.isVisible
+        if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true &&
+            viewModel.destination == ExplorerDestination.DIRECTORY &&
+            !viewModel.searchState.isSearching
+        ) {
+            pushCompareEntriesToHost()
+        }
     }
 
     private fun updateShowHiddenFilesMenuItem() {
@@ -2164,7 +2335,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             )
         } else {
             val state = layoutManager.onSaveInstanceState()
-            viewModel.navigateTo(state!!, path)
+            viewModel.navigateTo(state, path)
         }
         syncCurrentTabTitle()
     }
@@ -2194,6 +2365,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         requireActivity().title = title
         updateSelectAllMenuItem()
+        updateDualPaneMenuItemVisibility()
         updateOverlayToolbar()
         updateBottomToolbar()
         adapter.pickOptions = pickOptions
@@ -2244,16 +2416,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         adapter.replaceSelectedFiles(files)
         updateDesktopToolbarActions()
         updateDesktopStatusLeftFromCurrentView()
+        publishPaneSnapshotToHost()
+        updateBackCallbackEnabled()
     }
 
     private fun updateOverlayToolbar() {
         val files = viewModel.selectedFiles
         val pickOptions = viewModel.pickOptions
         if (isDesktopSplitLayout) {
-            desktopSelectionBackCallback?.isEnabled = files.isNotEmpty()
             val allFavorites = files.isNotEmpty() && pickOptions == null &&
                 FavoritesStore.areAllFavorites(requireContext(), files)
             desktopChrome?.updateSelectionBar(files, pickOptions, allFavorites)
+            return
+        }
+        // In Phone Dual-Panel, FileListActivity renders the unified contextual selection bar (BLK-2).
+        if (isDualPaneActive) {
+            val activeOverlay = overlayActionMode
+            if (activeOverlay != null && activeOverlay.isActive) {
+                activeOverlay.finish()
+            }
             return
         }
         val activeOverlay = overlayActionMode ?: return
@@ -2318,9 +2499,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!activeOverlay.isActive) {
             binding.appBarLayout?.let { appBar ->
                 appBar.setExpanded(true)
-                appBar.addOnOffsetChangedListener(
-                    AppBarLayoutExpandHackListener(binding.recyclerView)
-                )
+                appBarExpandHackListener?.let { appBar.removeOnOffsetChangedListener(it) }
+                val hackListener = AppBarLayoutExpandHackListener(binding.recyclerView)
+                appBarExpandHackListener = hackListener
+                appBar.addOnOffsetChangedListener(hackListener)
             }
             activeOverlay.start(object : ToolbarActionMode.Callback {
                 override fun onToolbarActionModeMenuItemClicked(
@@ -2421,21 +2603,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val snapshot = files.toList()
         if (snapshot.isEmpty()) return
         val appCtx = requireContext().applicationContext
+        val hostRef = dualPaneHost
 
-        val missing = mutableListOf<FileItem>()
-        val trashable = mutableListOf<FileItem>()
+        // Zero-I/O structural split on the UI thread; live exists()/canWrite() runs strictly on Dispatchers.IO.
+        val trashCandidates = mutableListOf<FileItem>()
         val nonTrashable = fileItemSetOf()
         for (item in snapshot) {
-            if (item.path.isLinuxPath && !File(item.path.toString()).exists()) {
-                missing += item
-            } else if (TrashManager.canTrash(item)) {
-                trashable += item
+            if (TrashManager.isTrashablePathFast(item.path)) {
+                trashCandidates += item
             } else {
                 nonTrashable += item
             }
         }
 
-        if (missing.isEmpty() && trashable.isEmpty()) {
+        if (trashCandidates.isEmpty()) {
             ConfirmDeleteFilesDialogFragment.show(nonTrashable, this)
             return
         }
@@ -2447,28 +2628,71 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val originDirPath = viewModel.currentPath
         val wasSearching = viewModel.searchState.isSearching
 
-        // Clear selection and remove items from UI IMMEDIATELY (frame 1, 0 ms perceived latency).
+        // Clear selection and remove local trash candidates from UI IMMEDIATELY (frame 1, 0 ms perceived latency).
         viewModel.clearSelectedFiles()
-        val instantRemovePaths = HashSet<Path>(missing.size + trashable.size)
-        for (item in missing) instantRemovePaths.add(item.path)
-        for (item in trashable) {
+        val instantRemovePaths = HashSet<Path>(trashCandidates.size)
+        for (item in trashCandidates) {
             instantRemovePaths.add(item.path)
             optimisticallyHiddenPaths.add(item.path)
             optimisticallyRestoredItems.remove(item.path)
         }
         applyOptimisticRemovalUi(instantRemovePaths)
 
-        if (missing.isNotEmpty()) {
-            AppLogStore.logActivity(
-                appCtx,
-                "DELETE",
-                "Removed ${missing.size} stale missing item(s) from view",
-                missing.joinToString("\n") { it.path.toUserFriendlyString() }
-            )
+        val trashRunner: (suspend () -> Unit) -> Unit = { block ->
+            val dpVm = hostRef?.dualPaneViewModel
+            if (dpVm != null) {
+                dpVm.launchProtectedTrashOperation(block)
+            } else {
+                viewLifecycleOwner.lifecycleScope.launch { block() }
+            }
         }
+        trashRunner {
+            val (missing, trashable, fallbackNonTrashable) = withContext(Dispatchers.IO) {
+                val m = mutableListOf<FileItem>()
+                val t = mutableListOf<FileItem>()
+                val nt = mutableListOf<FileItem>()
+                for (item in trashCandidates) {
+                    if (item.path.isLinuxPath && !File(item.path.toString()).exists()) {
+                        m += item
+                    } else if (TrashManager.canTrash(item)) {
+                        t += item
+                    } else {
+                        nt += item
+                    }
+                }
+                Triple(m, t, nt)
+            }
 
-        if (trashable.isNotEmpty()) {
-            viewLifecycleOwner.lifecycleScope.launch {
+            if (missing.isNotEmpty()) {
+                for (item in missing) optimisticallyHiddenPaths.remove(item.path)
+                AppLogStore.logActivity(
+                    appCtx,
+                    "DELETE",
+                    "Removed ${missing.size} stale missing item(s) from view",
+                    missing.joinToString("\n") { it.path.toUserFriendlyString() }
+                )
+            }
+
+            if (fallbackNonTrashable.isNotEmpty()) {
+                for (item in fallbackNonTrashable) optimisticallyHiddenPaths.remove(item.path)
+                if (isAdded && view != null) {
+                    applyOptimisticRestoreUi(
+                        items = fallbackNonTrashable,
+                        prevRecentsPaths = prevRecentsPaths,
+                        prevFavoritesPaths = prevFavoritesPaths,
+                        originDest = originDest,
+                        originDirPath = originDirPath,
+                        wasSearching = wasSearching
+                    )
+                    val combinedNonTrash = fileItemSetOf().apply {
+                        addAll(nonTrashable)
+                        addAll(fallbackNonTrashable)
+                    }
+                    ConfirmDeleteFilesDialogFragment.show(combinedNonTrash, this)
+                }
+            }
+
+            if (trashable.isNotEmpty()) {
                 val result = TrashManager.moveToTrash(appCtx, trashable)
                 for (item in trashable) {
                     optimisticallyHiddenPaths.remove(item.path)
@@ -2477,9 +2701,27 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 val movedOriginals = trashable.filter {
                     File(it.path.toString()).absolutePath in movedAbsPaths
                 }
-                val failedOriginals = trashable.filter {
-                    val f = File(it.path.toString())
-                    f.absolutePath !in movedAbsPaths && f.exists()
+                val failedOriginals = withContext(Dispatchers.IO) {
+                    trashable.filter {
+                        val f = File(it.path.toString())
+                        f.absolutePath !in movedAbsPaths && f.exists()
+                    }
+                }
+                if (!isAdded || view == null) {
+                    // Secondary pane was closed mid-operation: delegate Undo pill to PRIMARY / Activity!
+                    if (result.moved.isNotEmpty()) {
+                        val msg = if (result.moved.size == 1) {
+                            appCtx.getString(R.string.trash_moved_single, result.moved[0].displayName)
+                        } else {
+                            appCtx.resources.getQuantityString(
+                                R.plurals.trash_moved_multiple,
+                                result.moved.size,
+                                result.moved.size
+                            )
+                        }
+                        hostRef?.showFallbackTrashUndo(msg, result.moved)
+                    }
+                    return@trashRunner
                 }
                 if (failedOriginals.isNotEmpty()) {
                     applyOptimisticRestoreUi(
@@ -2560,6 +2802,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    fun showExternalTrashUndo(message: CharSequence, entries: List<TrashEntry>) {
+        if (!isAdded || view == null || !this::trashUndoPillController.isInitialized || entries.isEmpty()) {
+            return
+        }
+        val appCtx = requireContext().applicationContext
+        updateUndoPillMargins()
+        trashUndoPillController.show(message, entries) { undone ->
+            viewLifecycleOwner.lifecycleScope.launch {
+                val restored = TrashManager.restore(appCtx, undone)
+                if (restored > 0 && isAdded) {
+                    showToast(getQuantityString(R.plurals.trash_restored_format, restored, restored))
+                    reloadCurrentDestination(showSpinner = false)
+                }
+            }
+        }
+    }
+
     private fun applyOptimisticRemovalUi(paths: Set<Path>) {
         if (paths.isEmpty()) return
         if (viewModel.cachedRecents.isNotEmpty()) {
@@ -2591,6 +2850,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             setChromeSubtitle(getSubtitle(remaining))
             updateDesktopStatusLeft(remaining)
             binding.emptyView.isVisible = remaining.isEmpty() && !binding.progress.isVisible
+            if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true &&
+                dest == ExplorerDestination.DIRECTORY &&
+                !viewModel.searchState.isSearching
+            ) {
+                pushCompareEntriesToHost()
+            }
         }
     }
 
@@ -2660,6 +2925,12 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             setChromeSubtitle(getSubtitle(nowList))
             updateDesktopStatusLeft(nowList)
             binding.emptyView.isVisible = nowList.isEmpty() && !binding.progress.isVisible
+            if (dualPaneHost?.dualPaneViewModel?.isCompareMode == true &&
+                curDest == ExplorerDestination.DIRECTORY &&
+                !viewModel.searchState.isSearching
+            ) {
+                pushCompareEntriesToHost()
+            }
         }
     }
 
@@ -2773,11 +3044,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 }
             }
         } else {
+            // Suppress duplicate paste bars: Phone Dual-Panel uses Activity bar; Desktop shows on active pane only (MAJ-3).
+            val suppressPasteBarForDual = isDualPaneActive && (!isDesktopSplitLayout || !isActivePane)
             val pasteState = viewModel.pasteState
             val files = pasteState.files
-            if (files.isEmpty()) {
+            if (files.isEmpty() || suppressPasteBarForDual) {
                 if (bottomActionMode.isActive) {
-                    bottomActionMode.finish()
+                    suppressPasteClearOnFinish = suppressPasteBarForDual
+                    try {
+                        bottomActionMode.finish()
+                    } finally {
+                        suppressPasteClearOnFinish = false
+                    }
                 }
                 return
             }
@@ -2862,7 +3140,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private fun onBottomActionModeFinished() {
         val pickOptions = viewModel.pickOptions
-        if (pickOptions == null) {
+        if (pickOptions == null && !suppressPasteClearOnFinish) {
             viewModel.clearPasteState()
         }
     }
@@ -3295,20 +3573,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         FileJobService.create(path, true, requireContext())
     }
 
-    override val currentPath: Path
+    val currentPath: Path
         get() = viewModel.currentPath
 
-    override val currentDestination: ExplorerDestination
+    val currentDestination: ExplorerDestination
         get() = viewModel.destination
 
-    override val isPickMode: Boolean
+    val isPickMode: Boolean
         get() = viewModel.pickOptions != null
 
-    override fun toggleDesktopSidebar() {
-        viewModel.toggleDesktopSidebar()
+    fun toggleDesktopSidebar() {
+        dualPaneHost?.toggleDesktopSidebar()
     }
 
-    override fun navigateToRoot(path: Path) {
+    fun navigateToRoot(path: Path) {
         collapseSearchView()
         viewModel.clearSelectedFiles()
         viewModel.resetTo(path)
@@ -3323,7 +3601,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         syncCurrentTabTitle()
     }
 
-    override fun navigateToHome() {
+    fun navigateToHome() {
         collapseSearchView()
         viewModel.clearSelectedFiles()
         viewModel.setDestination(
@@ -3348,7 +3626,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         syncCurrentTabTitle()
     }
 
-    override fun navigateToFavorites() {
+    fun navigateToFavorites() {
         if (viewModel.pickOptions != null) return
         collapseSearchView()
         viewModel.clearSelectedFiles()
@@ -3361,7 +3639,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         syncCurrentTabTitle()
     }
 
-    override fun navigateToTrash() {
+    fun navigateToTrash() {
         if (viewModel.pickOptions != null) return
         collapseSearchView()
         viewModel.clearSelectedFiles()
@@ -3374,23 +3652,23 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         syncCurrentTabTitle()
     }
 
-    override fun navigateToDefaultRoot() {
+    fun navigateToDefaultRoot() {
         navigateToRoot(Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat)
     }
 
-    override fun observeCurrentPath(owner: LifecycleOwner, observer: (Path) -> Unit) {
+    fun observeCurrentPath(owner: LifecycleOwner, observer: (Path) -> Unit) {
         viewModel.currentPathLiveData.observe(owner, observer)
     }
 
-    override fun observeCurrentDestination(
+    fun observeCurrentDestination(
         owner: LifecycleOwner,
         observer: (ExplorerDestination) -> Unit
     ) {
         viewModel.destinationLiveData.observe(owner, observer)
     }
 
-    override fun closeNavigationDrawer() {
-        binding.drawerLayout?.closeDrawer(GravityCompat.START)
+    fun closeNavigationDrawer() {
+        dualPaneHost?.closeMobileDrawer()
     }
 
     fun handleExternalIntent(intent: Intent) {
@@ -3434,6 +3712,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (!viewModel.isNavigatingHistory) {
             pendingHistoryFailureToast = false
         }
+        if (destination != ExplorerDestination.DIRECTORY &&
+            dualPaneHost?.dualPaneViewModel?.isCompareMode == true
+        ) {
+            dualPaneHost?.dualPaneViewModel?.clearPaneCompareEntries(paneId)
+        }
         isDesktopListLoadingEmpty = false
         isDesktopListFailedEmpty = false
         adapter.resetMouseClickTracking()
@@ -3467,6 +3750,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 viewModel.fileListLiveData.value?.let { onFileListChanged(it) }
             }
         }
+        publishPaneSnapshotToHost()
     }
 
     private fun applyDestinationUi() {
@@ -3482,7 +3766,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.breadcrumbLayout.isVisible = dest == ExplorerDestination.DIRECTORY
         binding.speedDialView?.let { speedDial ->
             speedDial.isVisible =
-                dest == ExplorerDestination.DIRECTORY && viewModel.pickOptions == null
+                dest == ExplorerDestination.DIRECTORY && viewModel.pickOptions == null && !isDualPaneActive
             if (!speedDial.isVisible) {
                 speedDial.close()
             }
@@ -3560,17 +3844,17 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     syncDesktopActiveTabCutout()
                 }
             }
-            binding.persistentDrawerLayout?.let { ViewCompat.requestApplyInsets(it) }
+            dualPaneHost?.onDesktopTabBarVisibilityChanged()
         }
     }
 
     private fun resetTransientTabUiState() {
         pathResolveJob?.cancel()
         desktopChrome?.exitPathEditMode()
-        desktopPathEditBackCallback?.isEnabled = false
         collapseSearchView()
         viewModel.clearSelectedFiles()
         adapter.resetMouseClickTracking()
+        updateBackCallbackEnabled()
     }
 
     private fun openNewHomeTab() {
@@ -3677,12 +3961,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun updateBackCallbackEnabled() {
-        val cb = navigationBackCallback ?: return
-        if (isSearchActive()) {
-            cb.isEnabled = true
-            return
-        }
-        cb.isEnabled = when (viewModel.destination) {
+        dualPaneHost?.notifyBackStateChanged()
+    }
+
+    fun canHandleBackPress(): Boolean {
+        if (!isAdded || view == null || !this::binding.isInitialized) return false
+        if (binding.speedDialView?.isOpen == true) return true
+        if (desktopChrome?.isPathEditActive == true) return true
+        if (isSearchActive()) return true
+        if (viewModel.selectedFiles.isNotEmpty()) return true
+        return when (viewModel.destination) {
             ExplorerDestination.HOME -> false
             ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH -> true
             ExplorerDestination.DIRECTORY ->
@@ -3692,10 +3980,38 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    fun handleBackPress(): Boolean {
+        if (!canHandleBackPress()) return false
+        binding.speedDialView?.let { sd ->
+            if (sd.isOpen) {
+                sd.close()
+                return true
+            }
+        }
+        if (desktopChrome?.isPathEditActive == true) {
+            desktopChrome?.exitPathEditMode()
+            return true
+        }
+        if (isSearchActive()) {
+            if (isImeVisible()) {
+                hideSoftKeyboard()
+            } else {
+                collapseSearchView()
+            }
+            return true
+        }
+        if (viewModel.selectedFiles.isNotEmpty()) {
+            viewModel.clearSelectedFiles()
+            return true
+        }
+        handleNavigationBack()
+        return true
+    }
+
     private fun handleNavigationBack() {
         if (desktopChrome?.isPathEditActive == true) {
             desktopChrome?.exitPathEditMode()
-            desktopPathEditBackCallback?.isEnabled = false
+            updateBackCallbackEnabled()
             return
         }
         if (isSearchActive()) {
@@ -3760,8 +4076,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                val drawer = binding.drawerLayout ?: return false
-                if (drawer.isDrawerOpen(GravityCompat.START)) return false
+                val host = dualPaneHost ?: return false
+                if (isDesktopSplitLayout || host.isMobileDrawerOpen()) return false
                 val focused = activity?.currentFocus ?: return false
                 if (focused is EditText) return false
                 if (isDescendantOf(focused, binding.homeBinding.homeRecentsRecyclerView) ||
@@ -3771,7 +4087,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     return false
                 }
                 if (focused.focusSearch(View.FOCUS_LEFT) == null) {
-                    drawer.openDrawer(GravityCompat.START)
+                    host.openMobileDrawer()
                     true
                 } else {
                     false
@@ -4063,6 +4379,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 )
                 if (viewModel.pickOptions == null) {
                     action(
+                        titleRes = if (isDualPaneActive) R.string.dual_pane_exit else R.string.dual_pane_toggle_short,
+                        iconRes = R.drawable.ic_dual_pane_24dp,
+                        onClick = { dualPaneHost?.toggleDualPane() }
+                    )
+                    action(
                         titleRes = R.string.extra_features_title,
                         iconRes = R.drawable.ic_extras_white_24dp,
                         onClick = { startActivitySafe(ExtraFeaturesActivity::class.createIntent()) }
@@ -4083,6 +4404,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         } else {
             R.string.favorites_title
         }
+        val isFavorites = viewModel.destination == ExplorerDestination.FAVORITES
         com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
             .title(titleRes)
             .subtitle(lastSubtitleText)
@@ -4092,6 +4414,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     iconRes = R.drawable.reset_icon_white_24dp,
                     onClick = { refresh() }
                 )
+                if (viewModel.pickOptions == null) {
+                    action(
+                        titleRes = if (isDualPaneActive) R.string.dual_pane_exit else R.string.dual_pane_toggle_short,
+                        iconRes = R.drawable.ic_dual_pane_24dp,
+                        onClick = { dualPaneHost?.toggleDualPane() }
+                    )
+                }
+                if (isFavorites && isDualPaneActive) {
+                    action(
+                        titleRes = R.string.file_list_action_view_sort,
+                        iconRes = R.drawable.sort_icon_control_normal_24dp,
+                        onClick = { showViewSortDialog() }
+                    )
+                }
                 if (adapter.itemCount > 0) {
                     action(
                         titleRes = R.string.select_all,
@@ -4114,6 +4450,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     iconRes = R.drawable.reset_icon_white_24dp,
                     onClick = { refreshTrash() }
                 )
+                if (viewModel.pickOptions == null) {
+                    action(
+                        titleRes = if (isDualPaneActive) R.string.dual_pane_exit else R.string.dual_pane_toggle_short,
+                        iconRes = R.drawable.ic_dual_pane_24dp,
+                        onClick = { dualPaneHost?.toggleDualPane() }
+                    )
+                }
                 if (hasItems) {
                     action(
                         titleRes = R.string.trash_empty_action,
@@ -4316,6 +4659,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         private const val CTX_EMPTY_PASTE = 22
         private const val CTX_EMPTY_REFRESH = 23
         private const val CTX_EMPTY_SELECT_ALL = 24
+        private const val CTX_OPEN_OTHER_PANE = 25
     }
 
     private class RequestAllFilesAccessContract : ActivityResultContract<Unit, Boolean>() {
@@ -4354,28 +4698,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun computeEstimatedDesktopPaneWidthDp(sidebarOpen: Boolean): Int {
+        val measuredPx = binding.desktopRightPane?.width ?: 0
+        if (measuredPx > 0) {
+            return (measuredPx / resources.displayMetrics.density).roundToInt()
+        }
         if (lastMeasuredDesktopPaneWidthDp > 0 && lastMeasuredSidebarOpen == sidebarOpen) {
             return lastMeasuredDesktopPaneWidthDp
         }
         val totalDp = resources.configuration.screenWidthDp
         val sidebarDp = if (sidebarOpen) getDimensionDp(R.dimen.desktop_sidebar_width).roundToInt() else 0
-        return (totalDp - sidebarDp).coerceAtLeast(320)
-    }
-
-    private fun applyDesktopRightPaneLeadingMargin(offset: Float) {
-        val rightPane = binding.desktopRightPane ?: return
-        val drawer = binding.persistentDrawerLayout ?: return
-        val lp = rightPane.layoutParams as? PersistentDrawerLayout.LayoutParams ?: return
-        val d = drawer.resources.displayMetrics.density
-        val floatingMarginPx = (8f * d).roundToInt()
-        val leadingMargin = ((1f - offset.coerceIn(0f, 1f)) * (desktopLeadingBarPx + floatingMarginPx))
-            .roundToInt()
-        val isRtl = ViewCompat.getLayoutDirection(drawer) == ViewCompat.LAYOUT_DIRECTION_RTL
-        if (isRtl) {
-            lp.rightMargin = leadingMargin
-        } else {
-            lp.leftMargin = leadingMargin
+        val availDp = (totalDp - sidebarDp - 16).coerceAtLeast(200)
+        if (isDualPaneActive) {
+            val ratio = dualPaneHost?.dualPaneViewModel?.splitRatio ?: DualPaneLogic.DEFAULT_SPLIT_RATIO
+            val (p1, p2) = DualPaneLogic.computeSplitSizesPx(availDp, 44, ratio, 180)
+            return if (isPrimaryPane) p1.coerceAtLeast(180) else p2.coerceAtLeast(180)
         }
+        return availDp.coerceAtLeast(320)
     }
 
     private fun syncDesktopActiveTabCutout() {
@@ -4397,155 +4735,57 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         homeController.updateDesktopMetrics(widthDp)
         updateSpanCount(targetSidebarOpen = isOpen)
         updateDesktopToolbarActions()
+        val px = binding.desktopRightPane?.width ?: 0
+        if (px > 0) {
+            desktopChrome?.updateNautilusPillMaxWidth(px)
+        }
+        updateDesktopNautilusPill()
         updateNautilusPillCoexistence()
+        updateCompareBannerUi()
         syncDesktopActiveTabCutout()
     }
 
-    private fun setupDesktopWindowInsetsAndMetrics() {
-        val drawer = binding.persistentDrawerLayout ?: return
+    fun onDesktopLayoutSettled() {
+        if (!isAdded || view == null || desktopChrome == null) return
         val rightPane = binding.desktopRightPane ?: return
+        pendingDesktopMetricsRunnable?.let { rightPane.removeCallbacks(it) }
+        pendingDesktopMetricsRunnable = null
+        pendingDesktopMetricsAfterSettle = false
+        val isOpen = dualPaneHost?.isDesktopSidebarOpen() ?: true
+        desktopChrome?.setSidebarOpen(isOpen)
+        val widthDp = rightPane.width
+            .takeIf { it > 0 }
+            ?.let { (it / rightPane.resources.displayMetrics.density).roundToInt() }
+            ?: computeEstimatedDesktopPaneWidthDp(isOpen)
+        lastMeasuredDesktopPaneWidthDp = widthDp
+        lastMeasuredSidebarOpen = isOpen
+        flushDesktopMetrics(widthDp, isOpen)
+    }
 
-        // Enable unified edge-to-edge strictly on w720dp desktop split layout (keeps <720dp legacy insets untouched).
-        val window = requireActivity().window
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            @Suppress("DEPRECATION")
-            window.statusBarColor = Color.TRANSPARENT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = Color.TRANSPARENT
-            }
-        }
-        val softInputStateMask =
-            window.attributes.softInputMode and WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE
-        @Suppress("DEPRECATION")
-        window.setSoftInputMode(
-            softInputStateMask or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        )
-
-        drawer.isTouchSwipeEnabled = true
-        drawer.onBeforeContentMeasure = { offset ->
-            applyDesktopRightPaneLeadingMargin(offset)
-        }
-        drawer.onDrawerOpenStateSettled = { isOpen ->
-            if (isAdded && view != null && desktopChrome != null) {
-                pendingDesktopMetricsRunnable?.let { rightPane.removeCallbacks(it) }
-                pendingDesktopMetricsRunnable = null
-                pendingDesktopMetricsAfterSettle = false
-                viewModel.setDesktopSidebarOpen(isOpen)
-                desktopChrome?.setSidebarOpen(isOpen)
-                val widthDp = rightPane.width
-                    .takeIf { it > 0 }
-                    ?.let { (it / rightPane.resources.displayMetrics.density).roundToInt() }
-                    ?: computeEstimatedDesktopPaneWidthDp(isOpen)
-                lastMeasuredDesktopPaneWidthDp = widthDp
-                lastMeasuredSidebarOpen = isOpen
-                flushDesktopMetrics(widthDp, isOpen)
-            }
-        }
-
+    private fun setupDesktopPaneLayoutObserver() {
+        val rightPane = binding.desktopRightPane ?: return
         val d = resources.displayMetrics.density
-        val baseSidebarWidthPx = resources.getDimensionPixelSize(R.dimen.desktop_sidebar_width)
-        val floatingMarginPx = (8f * d).roundToInt()
-
-        ViewCompat.setOnApplyWindowInsetsListener(drawer) { _, insets ->
-            if (!isAdded || view == null) return@setOnApplyWindowInsetsListener insets
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val isRtl = ViewCompat.getLayoutDirection(drawer) == ViewCompat.LAYOUT_DIRECTION_RTL
-            val leadingBar = if (isRtl) bars.right else bars.left
-            val trailingBar = if (isRtl) bars.left else bars.right
-
-            desktopLeadingBarPx = leadingBar
-            desktopTrailingBarPx = trailingBar
-            desktopTopBarPx = bars.top
-            desktopBottomInsetPx = maxOf(bars.bottom, ime.bottom)
-            drawer.edgeOpenInsetPx = leadingBar
-
-            binding.navigationFragment?.let { navView ->
-                val targetSidebarW = baseSidebarWidthPx + leadingBar
-                if (navView.layoutParams != null && navView.layoutParams.width != targetSidebarW) {
-                    navView.updateLayoutParams { width = targetSidebarW }
-                }
-            }
-
-            val imeVisible = ime.bottom > 0
-            val viewportH = drawer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-            val nextCompactIme = imeVisible && ((viewportH - bars.top - ime.bottom) / d) < 240f
-            val compactChanged = nextCompactIme != isChromeCompactForIme
-            isChromeCompactForIme = nextCompactIme
-
-            val targetTopMargin = bars.top + if (binding.tabBarContainer.isVisible) 0 else floatingMarginPx
-            val targetBottomMargin = maxOf(bars.bottom, ime.bottom) +
-                if (isChromeCompactForIme) 0 else floatingMarginPx
-            val targetTrailingMargin = trailingBar + floatingMarginPx
-
-            val lp = rightPane.layoutParams as? PersistentDrawerLayout.LayoutParams
-            if (lp != null) {
-                var staticChanged = false
-                if (lp.topMargin != targetTopMargin) {
-                    lp.topMargin = targetTopMargin
-                    staticChanged = true
-                }
-                if (lp.bottomMargin != targetBottomMargin) {
-                    lp.bottomMargin = targetBottomMargin
-                    staticChanged = true
-                }
-                if (isRtl) {
-                    if (lp.leftMargin != targetTrailingMargin) {
-                        lp.leftMargin = targetTrailingMargin
-                        staticChanged = true
-                    }
-                } else {
-                    if (lp.rightMargin != targetTrailingMargin) {
-                        lp.rightMargin = targetTrailingMargin
-                        staticChanged = true
-                    }
-                }
-                val prevLeading = if (isRtl) lp.rightMargin else lp.leftMargin
-                applyDesktopRightPaneLeadingMargin(drawer.startDrawerOffset)
-                val newLeading = if (isRtl) lp.rightMargin else lp.leftMargin
-                if (staticChanged || prevLeading != newLeading) {
-                    rightPane.requestLayout()
-                }
-            }
-
-            if (compactChanged) {
-                rightPane.post {
-                    if (isAdded && desktopChrome != null) {
-                        updateDesktopChromeHeaderAndColumns()
-                        updateDesktopNautilusPill()
-                    }
-                }
-            }
-
-            homeController.setBottomPadding((20 * d).roundToInt())
-            binding.trashBinding.trashRecyclerView.updatePaddingRelative(
-                bottom = (56 * d).roundToInt()
-            )
-            lastBottomSystemInsetPx = 0
-            updateUndoPillMargins()
-            // Dispatch original insets cleanly to NavigationFragment (left sidebar)
-            binding.navigationFragment?.let { navView ->
-                ViewCompat.dispatchApplyWindowInsets(navView, insets)
-            }
-            WindowInsetsCompat.CONSUMED
-        }
-        ViewCompat.requestApplyInsets(drawer)
+        homeController.setBottomPadding((20 * d).roundToInt())
+        binding.trashBinding.trashRecyclerView.updatePaddingRelative(
+            bottom = (56 * d).roundToInt()
+        )
+        lastBottomSystemInsetPx = 0
+        updateUndoPillMargins()
 
         rightPane.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
             if (!isAdded || view == null) return@addOnLayoutChangeListener
-            if (drawer.isDraggingOrSettling) {
+            if (dualPaneHost?.isLayoutDragInProgress() == true) {
                 pendingDesktopMetricsAfterSettle = true
                 return@addOnLayoutChangeListener
             }
             val widthPx = v.width
             if (widthPx <= 0) return@addOnLayoutChangeListener
             val widthDp = (widthPx / v.resources.displayMetrics.density).roundToInt()
-            val curOpen = viewModel.isDesktopSidebarOpen
-            if (widthDp == lastMeasuredDesktopPaneWidthDp && curOpen == lastMeasuredSidebarOpen && !pendingDesktopMetricsAfterSettle) {
+            val curOpen = dualPaneHost?.isDesktopSidebarOpen() ?: true
+            if (widthDp == lastMeasuredDesktopPaneWidthDp &&
+                curOpen == lastMeasuredSidebarOpen &&
+                !pendingDesktopMetricsAfterSettle
+            ) {
                 return@addOnLayoutChangeListener
             }
             pendingDesktopMetricsAfterSettle = false
@@ -4554,7 +4794,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             pendingDesktopMetricsRunnable?.let { v.removeCallbacks(it) }
             val runnable = Runnable {
                 pendingDesktopMetricsRunnable = null
-                flushDesktopMetrics(widthDp, viewModel.isDesktopSidebarOpen)
+                flushDesktopMetrics(widthDp, dualPaneHost?.isDesktopSidebarOpen() ?: true)
             }
             pendingDesktopMetricsRunnable = runnable
             v.post(runnable)
@@ -4618,7 +4858,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private fun createDesktopChromeListener(): DesktopChromeController.Listener =
         object : DesktopChromeController.Listener {
             override fun onOpenSidebarClicked() {
-                viewModel.setDesktopSidebarOpen(true)
+                dualPaneHost?.dualPaneViewModel?.setDesktopSidebarOpen(true)
             }
 
             override fun onHistoryBackClicked() {
@@ -4638,10 +4878,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     openDesktopPathEditor()
                 } else {
                     pathResolveJob?.cancel()
-                    desktopPathEditBackCallback?.isEnabled = false
                     if (desktopChrome?.isPathEditActive == true) {
                         desktopChrome?.exitPathEditMode()
                     }
+                    updateBackCallbackEnabled()
                 }
             }
 
@@ -4706,6 +4946,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
             override fun onSortButtonClicked() {
                 showViewSortDialog()
+            }
+
+            override fun onToggleDualPaneClicked() {
+                dualPaneHost?.toggleDualPane()
             }
 
             override fun onMoreButtonClicked() {
@@ -4821,18 +5065,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             allSelectedArchivePaths = allSelectedArchivePaths,
             hasPasteFiles = hasPasteFiles
         )
-        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
-        val showFull = DesktopInteractionLogic.computeToolbarActionVisibility(
+        val sidebarOpen = dualPaneHost?.isDesktopSidebarOpen() ?: true
+        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(sidebarOpen)
+        // Compute symmetrical desktop toolbar mode across BOTH panes when Dual-Panel is active
+        // so closing the sidebar never makes PRIMARY COMPACT while SECONDARY jumps to STANDARD.
+        val effectiveSidebarOpen = if (isDualPaneActive) sidebarOpen else (if (isPrimaryPane) sidebarOpen else true)
+        val toolbarMode = DesktopInteractionLogic.computeDesktopToolbarMode(
             paneWidthDp = paneWidthDp,
-            isSidebarOpen = viewModel.isDesktopSidebarOpen,
+            isSidebarOpen = effectiveSidebarOpen,
             hasActiveTransfers = dc.hasActiveTransfers
         )
-        dc.updateToolbarActions(actionState, showFull, hasPasteFiles)
+        dc.updateToolbarActions(actionState, toolbarMode, hasPasteFiles)
     }
 
     private fun updateNautilusPillCoexistence() {
         if (!isDesktopSplitLayout || !this::trashUndoPillController.isInitialized) return
-        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
+        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(dualPaneHost?.isDesktopSidebarOpen() ?: true)
         desktopChrome?.setNautilusPillSuppressedForUndo(
             trashUndoPillController.isShowing && paneWidthDp < 560
         )
@@ -4850,8 +5098,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 isHomeSearching)
         val sortable = (dest == ExplorerDestination.DIRECTORY && !viewModel.searchState.isSearching) ||
             dest == ExplorerDestination.FAVORITES
-        val widthDp = computeEstimatedDesktopPaneWidthDp(viewModel.isDesktopSidebarOpen)
+        val widthDp = computeEstimatedDesktopPaneWidthDp(dualPaneHost?.isDesktopSidebarOpen() ?: true)
         val colVis = DesktopInteractionLogic.computeColumnVisibility(widthDp)
+        adapter.desktopPaneWidthDp = widthDp
         adapter.desktopColumns = colVis
         dc.updateColumnHeaders(
             visible = showColumns,
@@ -4883,7 +5132,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             Settings.FILE_LIST_DEFAULT_DIRECTORY.valueCompat.toUserFriendlyString()
         }
         dc.enterPathEditMode(initial)
-        desktopPathEditBackCallback?.isEnabled = true
+        updateBackCallbackEnabled()
     }
 
     private fun submitDesktopPathInput(rawInput: String) {
@@ -5111,7 +5360,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         } else {
             getQuantityString(R.plurals.desktop_status_items_count, count, count)
         }
-        val spacePart = if (dest == ExplorerDestination.DIRECTORY && !isSearching) {
+        val paneWidthDp = computeEstimatedDesktopPaneWidthDp(dualPaneHost?.isDesktopSidebarOpen() ?: true)
+        val spacePart = if (dest == ExplorerDestination.DIRECTORY && !isSearching && paneWidthDp >= 340) {
             lastDesktopVolumeSpaceText
         } else {
             ""
@@ -5284,6 +5534,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menu.add(Menu.NONE, CTX_OPEN, 0, R.string.desktop_context_open)
         if (!isDir) menu.add(Menu.NONE, CTX_OPEN_WITH, 1, R.string.file_item_action_open_with)
         if (isDir && isTabBarVisible) menu.add(Menu.NONE, CTX_NEW_TAB, 2, R.string.action_open_in_new_tab)
+        if (isDir && viewModel.pickOptions == null) {
+            menu.add(
+                Menu.NONE,
+                CTX_OPEN_OTHER_PANE,
+                2,
+                if (isDualPaneActive) R.string.dual_pane_open_in_other else R.string.dual_pane_open_in_dual
+            )
+        }
         if (adapter.showOpenLocation && file.path.parent != null) {
             menu.add(Menu.NONE, CTX_OPEN_LOCATION, 3, R.string.action_open_location)
         }
@@ -5305,6 +5563,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 CTX_OPEN -> { viewModel.clearSelectedFiles(); openFile(file); true }
                 CTX_OPEN_WITH -> { openFileWith(file); true }
                 CTX_NEW_TAB -> { openInNewTab(file); true }
+                CTX_OPEN_OTHER_PANE -> { openInOtherPane(file); true }
                 CTX_OPEN_LOCATION -> { openFileLocation(file); true }
                 CTX_CUT -> { cutFile(file); true }
                 CTX_COPY -> { copyFile(file); true }
@@ -5368,6 +5627,21 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     override fun currentDragSourceDestination(): ExplorerDestination = viewModel.destination
 
+    override fun currentPaneId(): DualPaneLogic.PaneId = paneId
+
+    override fun isDualPaneEnabledForMenu(): Boolean = isDualPaneActive
+
+    override fun openInOtherPane(file: FileItem) {
+        if (!file.attributes.isDirectory || viewModel.pickOptions != null) return
+        dualPaneHost?.openPathInOtherPane(file.path, fromPane = paneId)
+    }
+
+    override fun onSpringLoadedFolderHoverOpen(file: FileItem) {
+        if (!isAdded || view == null || !file.attributes.isDirectory) return
+        dualPaneHost?.requestActivatePane(paneId)
+        navigateTo(file.path)
+    }
+
     private fun computePathVolumeKey(path: Path): String = when {
         path.isArchivePath -> "archive:${path.fileSystem}"
         path.isLinuxPath -> DesktopInteractionLogic.normalizeLinuxVolumeKey(
@@ -5386,15 +5660,39 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    // Zero-I/O pure string alias normalization for 60/120fps ACTION_DRAG_LOCATION hover paths (BLK-1).
+    private fun fastNormalizedPathString(path: Path): String {
+        if (path.isLinuxPath) {
+            val extRoot = Environment.getExternalStorageDirectory().absolutePath
+            return DualPaneLogic.normalizeAliasPath(path.toString(), extRoot)
+        }
+        return path.toUri().toString()
+    }
+
+    // Real canonical symlink resolution reserved strictly for final drop / cross-pane transfer execution.
+    private fun canonicalPathString(path: Path): String {
+        val extRoot = Environment.getExternalStorageDirectory().absolutePath
+        if (path.isLinuxPath) {
+            val real = runCatching { File(path.toString()).canonicalPath }.getOrNull()
+            return DualPaneLogic.normalizeAliasPath(real ?: path.toString(), extRoot)
+        }
+        return path.toUri().toString()
+    }
+
     private fun toDragSourceItems(
         files: List<FileItem>,
-        includeTrashCheck: Boolean = false
+        includeTrashCheck: Boolean = false,
+        resolveSymlinks: Boolean = false
     ): List<DesktopInteractionLogic.DragSourceItem> =
         files.map { file ->
             val p = file.path
+            val norm = if (resolveSymlinks) canonicalPathString(p) else fastNormalizedPathString(p)
+            val parentNorm = p.parent?.let {
+                if (resolveSymlinks) canonicalPathString(it) else fastNormalizedPathString(it)
+            }
             DesktopInteractionLogic.DragSourceItem(
-                normalizedPath = p.toUri().toString(),
-                parentPath = p.parent?.toUri()?.toString(),
+                normalizedPath = norm,
+                parentPath = parentNorm,
                 volumeKey = computePathVolumeKey(p),
                 isDirectory = file.attributes.isDirectory,
                 isReadOnly = p.fileSystem.isReadOnly,
@@ -5403,11 +5701,20 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             )
         }
 
+    fun buildFastDragSourceItems(files: List<FileItem>): List<DesktopInteractionLogic.DragSourceItem> =
+        toDragSourceItems(files, includeTrashCheck = false, resolveSymlinks = false)
+
+    fun buildCanonicalDragSourceItems(files: List<FileItem>): List<DesktopInteractionLogic.DragSourceItem> =
+        toDragSourceItems(files, includeTrashCheck = false, resolveSymlinks = true)
+
+    fun fastNormalizedDirectoryPathStringOrNull(): String? =
+        currentDirectoryPathOrNull()?.let { fastNormalizedPathString(it) }
+
     override fun canAcceptDropOnDirectory(files: List<FileItem>, targetPath: Path): Boolean {
         if (viewModel.pickOptions != null || files.isEmpty()) return false
         val decision = DesktopInteractionLogic.validateDirectoryDrop(
-            items = toDragSourceItems(files, includeTrashCheck = false),
-            targetPath = targetPath.toUri().toString(),
+            items = toDragSourceItems(files, includeTrashCheck = false, resolveSymlinks = false),
+            targetPath = fastNormalizedPathString(targetPath),
             targetVolumeKey = computePathVolumeKey(targetPath),
             targetIsReadOnly = targetPath.fileSystem.isReadOnly
         )
@@ -5415,53 +5722,120 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             decision.operation == DesktopInteractionLogic.DropOperation.COPY
     }
 
-    override fun canAcceptDropOnTrash(files: List<FileItem>): Boolean {
+    fun canAcceptDropOnTrash(files: List<FileItem>): Boolean {
         if (viewModel.pickOptions != null || files.isEmpty()) return false
         return DesktopInteractionLogic.validateTrashDrop(
-            toDragSourceItems(files, includeTrashCheck = true)
+            toDragSourceItems(files, includeTrashCheck = true, resolveSymlinks = false)
         ).operation == DesktopInteractionLogic.DropOperation.TRASH
     }
 
     override fun onDropFilesOnDirectory(files: List<FileItem>, targetPath: Path) {
-        if (viewModel.pickOptions != null || files.isEmpty()) return
-        val sourceItems = toDragSourceItems(files, includeTrashCheck = false)
-        val decision = DesktopInteractionLogic.validateDirectoryDrop(
-            items = sourceItems,
-            targetPath = targetPath.toUri().toString(),
-            targetVolumeKey = computePathVolumeKey(targetPath),
-            targetIsReadOnly = targetPath.fileSystem.isReadOnly
+        onDropFilesOnDirectoryFromHost(
+            DesktopDragPayload(files = files, sourceDestination = viewModel.destination, sourcePaneId = paneId, isTouchDrag = false),
+            targetPath
         )
-        when (decision.operation) {
-            DesktopInteractionLogic.DropOperation.REJECT_READ_ONLY -> {
-                showToast(R.string.desktop_drop_readonly)
+    }
+
+    fun onDropFilesOnDirectoryFromHost(payload: DesktopDragPayload, targetPath: Path) {
+        val files = payload.files
+        if (viewModel.pickOptions != null || files.isEmpty()) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (sourceItems, canonicalTarget) = withContext(Dispatchers.IO) {
+                toDragSourceItems(files, includeTrashCheck = false, resolveSymlinks = true) to
+                    canonicalPathString(targetPath)
             }
-            DesktopInteractionLogic.DropOperation.REJECT_INVALID -> {
-                showToast(R.string.desktop_drop_invalid)
-            }
-            DesktopInteractionLogic.DropOperation.MOVE,
-            DesktopInteractionLogic.DropOperation.COPY -> {
-                val allowedSet = decision.actionablePaths.toHashSet()
-                val actionableFiles = files.filter { it.path.toUri().toString() in allowedSet }
-                if (actionableFiles.isEmpty()) return
-                val sourcePaths = makePathListForJob(actionableFiles.toCollection(fileItemSetOf()))
-                val isMove = decision.operation == DesktopInteractionLogic.DropOperation.MOVE
-                AppLogStore.logActivity(
-                    requireContext(),
-                    if (isMove) "DND_MOVE" else "DND_COPY",
-                    "${if (isMove) "Move" else "Copy"} ${sourcePaths.size} item(s) -> ${targetPath.toUserFriendlyString()}"
-                )
-                if (isMove) {
-                    FileJobService.move(sourcePaths, targetPath, requireContext())
-                } else {
-                    FileJobService.copy(sourcePaths, targetPath, requireContext())
+            if (!isAdded || view == null) return@launch
+            val decision = DesktopInteractionLogic.validateDirectoryDrop(
+                items = sourceItems,
+                targetPath = canonicalTarget,
+                targetVolumeKey = computePathVolumeKey(targetPath),
+                targetIsReadOnly = targetPath.fileSystem.isReadOnly
+            )
+            when (decision.operation) {
+                DesktopInteractionLogic.DropOperation.REJECT_READ_ONLY -> {
+                    showToast(R.string.desktop_drop_readonly)
                 }
-                viewModel.clearSelectedFiles()
+                DesktopInteractionLogic.DropOperation.REJECT_INVALID -> {
+                    showToast(R.string.desktop_drop_invalid)
+                }
+                DesktopInteractionLogic.DropOperation.MOVE,
+                DesktopInteractionLogic.DropOperation.COPY -> {
+                    val allowedSet = decision.actionablePaths.toHashSet()
+                    val actionableFiles = files.filterIndexed { i, _ ->
+                        sourceItems.getOrNull(i)?.normalizedPath in allowedSet
+                    }
+                    if (actionableFiles.isEmpty()) return@launch
+                    val canMove = actionableFiles.none { it.path.fileSystem.isReadOnly || it.path.isArchivePath }
+                    if (payload.isTouchDrag) {
+                        showTouchDropConfirmationSheet(
+                            actionableFiles = actionableFiles,
+                            targetPath = targetPath,
+                            canMove = canMove,
+                            sourcePaneId = payload.sourcePaneId
+                        )
+                        return@launch
+                    }
+                    val hostCtrl = dualPaneHost?.isCtrlKeyHeld() == true
+                    val hostShift = dualPaneHost?.isShiftKeyHeld() == true
+                    val isMove = when {
+                        hostCtrl -> false
+                        hostShift && canMove -> true
+                        else -> decision.operation == DesktopInteractionLogic.DropOperation.MOVE
+                    }
+                    executeDropJob(actionableFiles, targetPath, isMove, payload.sourcePaneId)
+                }
+                else -> Unit
             }
-            else -> Unit
         }
     }
 
-    override fun onDropFilesOnTrash(files: List<FileItem>) {
+    private fun showTouchDropConfirmationSheet(
+        actionableFiles: List<FileItem>,
+        targetPath: Path,
+        canMove: Boolean,
+        sourcePaneId: DualPaneLogic.PaneId
+    ) {
+        val targetName = targetPath.name.takeIf { it.isNotBlank() } ?: targetPath.toUserFriendlyString()
+        com.masticshell.android.files.ui.Md3ActionSheetDialog.builder(requireContext())
+            .title(getString(R.string.dual_pane_drop_sheet_title, actionableFiles.size, targetName))
+            .group {
+                action(
+                    titleRes = R.string.dual_pane_drop_copy_here,
+                    iconRes = R.drawable.copy_icon_control_normal_24dp,
+                    onClick = { executeDropJob(actionableFiles, targetPath, isMove = false, sourcePaneId) }
+                )
+                if (canMove) {
+                    action(
+                        titleRes = R.string.dual_pane_drop_move_here,
+                        iconRes = R.drawable.cut_icon_control_normal_24dp,
+                        onClick = { executeDropJob(actionableFiles, targetPath, isMove = true, sourcePaneId) }
+                    )
+                }
+            }
+            .show()
+    }
+
+    private fun executeDropJob(
+        actionableFiles: List<FileItem>,
+        targetPath: Path,
+        isMove: Boolean,
+        sourcePaneId: DualPaneLogic.PaneId
+    ) {
+        val sourcePaths = makePathListForJob(actionableFiles.toCollection(fileItemSetOf()))
+        AppLogStore.logActivity(
+            requireContext(),
+            if (isMove) "DND_MOVE" else "DND_COPY",
+            "${if (isMove) "Move" else "Copy"} ${sourcePaths.size} item(s) -> ${targetPath.toUserFriendlyString()}"
+        )
+        if (isMove) {
+            FileJobService.move(sourcePaths, targetPath, requireContext())
+        } else {
+            FileJobService.copy(sourcePaths, targetPath, requireContext())
+        }
+        dualPaneHost?.clearSelectionInPane(sourcePaneId) ?: viewModel.clearSelectedFiles()
+    }
+
+    fun onDropFilesOnTrashFromHost(files: List<FileItem>) {
         if (viewModel.pickOptions != null || files.isEmpty()) return
         val decision = DesktopInteractionLogic.validateTrashDrop(
             toDragSourceItems(files, includeTrashCheck = true)
@@ -5477,25 +5851,820 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
     }
 
+    // region Dual-Panel Pane Integration, Compact Header, Compare & Container Drag/Drop
+
+    private val paneDragHandler = Handler(Looper.getMainLooper())
+    private var springLoadRunnable: Runnable? = null
+    private var pendingSpringHoverPath: Path? = null
+    private var lastAutoOpenedPathStr: String? = null
+    private var lastAutoOpenedElapsedMs: Long = 0L
+    private var lastAutoOpenedDragX: Float = Float.NaN
+    private var lastAutoOpenedDragY: Float = Float.NaN
+    private var pointerMovedSinceAutoOpen: Boolean = true
+    private var isPaneDropBorderHighlighted: Boolean = false
+
+    private fun setupPaneContainerDragDrop() {
+        val touchSlopPx = android.view.ViewConfiguration.get(requireContext()).scaledTouchSlop.toFloat()
+        val autoScrollZonePx = (48f * resources.displayMetrics.density).roundToInt()
+        val autoScrollStepPx = (14f * resources.displayMetrics.density).roundToInt()
+
+        binding.contentLayout.setOnDragListener { _, event ->
+            val payload = event.localState as? DesktopDragPayload ?: return@setOnDragListener false
+            if (viewModel.pickOptions != null) return@setOnDragListener false
+            when (event.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> {
+                    lastAutoOpenedPathStr = null
+                    pointerMovedSinceAutoOpen = true
+                    true
+                }
+                android.view.DragEvent.ACTION_DRAG_LOCATION -> {
+                    if (viewModel.destination != ExplorerDestination.DIRECTORY) {
+                        cancelPaneDragHover()
+                        setPaneDropBorderHighlight(false)
+                        return@setOnDragListener true
+                    }
+                    if (!pointerMovedSinceAutoOpen && !lastAutoOpenedDragX.isNaN()) {
+                        val dist = kotlin.math.hypot(
+                            (event.x - lastAutoOpenedDragX).toDouble(),
+                            (event.y - lastAutoOpenedDragY).toDouble()
+                        )
+                        if (dist > touchSlopPx) {
+                            pointerMovedSinceAutoOpen = true
+                        }
+                    }
+
+                    val rv = binding.recyclerView
+                    val rvX = event.x - binding.swipeRefreshLayout.left - rv.left
+                    val rvY = event.y - binding.swipeRefreshLayout.top - rv.top
+
+                    // Smooth edge auto-scroll during drag
+                    if (rv.height > autoScrollZonePx * 2) {
+                        if (rvY in 0f..autoScrollZonePx.toFloat() && rv.canScrollVertically(-1)) {
+                            rv.scrollBy(0, -autoScrollStepPx)
+                        } else if (rvY >= rv.height - autoScrollZonePx && rvY <= rv.height && rv.canScrollVertically(1)) {
+                            rv.scrollBy(0, autoScrollStepPx)
+                        }
+                    }
+
+                    val child = rv.findChildViewUnder(rvX, rvY)
+                    val hoveredFile = child?.let {
+                        val pos = rv.getChildAdapterPosition(it)
+                        if (pos != RecyclerView.NO_POSITION && pos in adapter.list.indices) {
+                            adapter.list[pos]
+                        } else {
+                            null
+                        }
+                    }
+
+                    if (hoveredFile != null && hoveredFile.attributes.isDirectory &&
+                        canAcceptDropOnDirectory(payload.files, hoveredFile.path)
+                    ) {
+                        setPaneDropBorderHighlight(false)
+                        adapter.setExternalDragHoveredPath(hoveredFile.path)
+                        armSpringLoadedHoverIfAllowed(hoveredFile, payload, event.x, event.y)
+                    } else {
+                        cancelPaneDragHover()
+                        val curDir = currentDirectoryPathOrNull()
+                        val canDropOnPaneDir = curDir != null && canAcceptDropOnDirectory(payload.files, curDir)
+                        setPaneDropBorderHighlight(canDropOnPaneDir)
+                    }
+                    true
+                }
+                android.view.DragEvent.ACTION_DRAG_EXITED -> {
+                    cancelPaneDragHover()
+                    setPaneDropBorderHighlight(false)
+                    true
+                }
+                android.view.DragEvent.ACTION_DROP -> {
+                    val hoveredPath = pendingSpringHoverPath ?: adapter.currentDragHoveredPath()
+                    cancelPaneDragHover()
+                    setPaneDropBorderHighlight(false)
+                    if (viewModel.destination != ExplorerDestination.DIRECTORY) return@setOnDragListener false
+                    val targetPath = hoveredPath ?: currentDirectoryPathOrNull() ?: return@setOnDragListener false
+                    dualPaneHost?.requestActivatePane(paneId)
+                    onDropFilesOnDirectoryFromHost(payload, targetPath)
+                    true
+                }
+                android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                    cancelPaneDragHover()
+                    setPaneDropBorderHighlight(false)
+                    lastAutoOpenedPathStr = null
+                    pointerMovedSinceAutoOpen = true
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun armSpringLoadedHoverIfAllowed(
+        folder: FileItem,
+        payload: DesktopDragPayload,
+        dragX: Float,
+        dragY: Float
+    ) {
+        if (pendingSpringHoverPath == folder.path) return
+        springLoadRunnable?.let { paneDragHandler.removeCallbacks(it) }
+        springLoadRunnable = null
+        pendingSpringHoverPath = folder.path
+
+        val draggedDirs = payload.files
+            .filter { it.attributes.isDirectory }
+            .map { fastNormalizedPathString(it.path) }
+        val elapsed = SystemClock.elapsedRealtime() - lastAutoOpenedElapsedMs
+        val hoveredFast = fastNormalizedPathString(folder.path)
+        val allowed = DualPaneLogic.shouldAutoOpenHoverFolder(
+            hoveredPath = hoveredFast,
+            isDirectory = true,
+            draggedDirectoryPaths = draggedDirs,
+            lastAutoOpenedPath = lastAutoOpenedPathStr,
+            elapsedSinceLastAutoOpenMs = elapsed,
+            pointerMovedSinceLastAutoOpen = pointerMovedSinceAutoOpen
+        )
+        if (!allowed) return
+
+        val runnable = Runnable {
+            springLoadRunnable = null
+            if (!isAdded || view == null || pendingSpringHoverPath != folder.path) return@Runnable
+            lastAutoOpenedPathStr = hoveredFast
+            lastAutoOpenedElapsedMs = SystemClock.elapsedRealtime()
+            lastAutoOpenedDragX = dragX
+            lastAutoOpenedDragY = dragY
+            pointerMovedSinceAutoOpen = false
+            pendingSpringHoverPath = null
+            adapter.setExternalDragHoveredPath(null)
+            onSpringLoadedFolderHoverOpen(folder)
+        }
+        springLoadRunnable = runnable
+        paneDragHandler.postDelayed(runnable, DualPaneLogic.SPRING_LOAD_HOVER_DELAY_MS)
+    }
+
+    private fun cancelPaneDragHover() {
+        cancelTabHoverSwitch()
+        springLoadRunnable?.let { paneDragHandler.removeCallbacks(it) }
+        springLoadRunnable = null
+        pendingSpringHoverPath = null
+        if (this::adapter.isInitialized) {
+            adapter.setExternalDragHoveredPath(null)
+        }
+    }
+
+    private fun setPaneDropBorderHighlight(highlighted: Boolean) {
+        if (isPaneDropBorderHighlighted == highlighted) return
+        isPaneDropBorderHighlighted = highlighted
+        applyActivePaneVisualState()
+    }
+
+    private fun setupPhoneCompactDualHeader() {
+        val header = binding.phoneDualHeaderBinding ?: return
+        header.paneCompactUpButton.setOnClickListener {
+            dualPaneHost?.requestActivatePane(paneId)
+            navigateUp()
+        }
+        header.paneCompactNewTabButton.setOnClickListener {
+            dualPaneHost?.requestActivatePane(paneId)
+            openNewHomeTab()
+        }
+        header.paneCompactMoreButton.setOnClickListener {
+            dualPaneHost?.requestActivatePane(paneId)
+            showMoreOptionsDialog()
+        }
+        val compactAdapter = TabBarAdapter(
+            isDesktopStyle = false,
+            isPhoneDualCompactStyle = true,
+            onSelectTab = { idx ->
+                dualPaneHost?.requestActivatePane(paneId)
+                onTabSelected(idx)
+            },
+            onActiveTabClicked = { anchor ->
+                dualPaneHost?.requestActivatePane(paneId)
+                showCompactPathJumpMenu(anchor)
+            },
+            onCloseTab = { idx ->
+                dualPaneHost?.requestActivatePane(paneId)
+                onTabClosed(idx)
+            },
+            onDuplicateTab = { idx ->
+                dualPaneHost?.requestActivatePane(paneId)
+                onTabDuplicated(idx)
+            },
+            onCloseOtherTabs = { idx ->
+                dualPaneHost?.requestActivatePane(paneId)
+                onCloseOtherTabs(idx)
+            }
+        )
+        phoneCompactTabAdapter = compactAdapter
+        header.paneCompactTabsRecyclerView.layoutManager =
+            LinearLayoutManager(requireContext(), LinearLayoutManager.HORIZONTAL, false)
+        header.paneCompactTabsRecyclerView.adapter = compactAdapter
+        setupTabStripDragHover(header.paneCompactTabsRecyclerView)
+        expandTouchTargetMin48dp(header.paneCompactNewTabButton)
+    }
+
+    private fun expandTouchTargetMin48dp(target: View) {
+        val parent = target.parent as? View ?: return
+        val minPx = (48f * resources.displayMetrics.density).roundToInt()
+        parent.post {
+            if (!isAdded || !target.isAttachedToWindow) return@post
+            val rect = android.graphics.Rect()
+            target.getHitRect(rect)
+            val dx = ((minPx - rect.width()) / 2).coerceAtLeast(0)
+            val dy = ((minPx - rect.height()) / 2).coerceAtLeast(0)
+            if (dx > 0 || dy > 0) {
+                rect.inset(-dx, -dy)
+                parent.touchDelegate = android.view.TouchDelegate(rect, target)
+            }
+        }
+    }
+
+    private var appBarExpandHackListener: AppBarLayoutExpandHackListener? = null
+    private var phoneRecyclerWidthListener: View.OnLayoutChangeListener? = null
+    private var tabHoverSwitchRunnable: Runnable? = null
+    private var pendingHoverTabIndex: Int = RecyclerView.NO_POSITION
+
+    private fun setupTabStripDragHover(tabRv: RecyclerView) {
+        tabRv.setOnDragListener { _, event ->
+            val payload = event.localState as? DesktopDragPayload ?: return@setOnDragListener false
+            if (viewModel.pickOptions != null) return@setOnDragListener false
+            when (event.action) {
+                android.view.DragEvent.ACTION_DRAG_STARTED -> true
+                android.view.DragEvent.ACTION_DRAG_LOCATION -> {
+                    val child = tabRv.findChildViewUnder(event.x, event.y)
+                    val pos = child?.let { tabRv.getChildAdapterPosition(it) } ?: RecyclerView.NO_POSITION
+                    if (pos != RecyclerView.NO_POSITION && pos != viewModel.activeTabIndex) {
+                        if (pendingHoverTabIndex != pos) {
+                            cancelTabHoverSwitch()
+                            pendingHoverTabIndex = pos
+                            val r = Runnable {
+                                tabHoverSwitchRunnable = null
+                                val targetIdx = pendingHoverTabIndex
+                                pendingHoverTabIndex = RecyclerView.NO_POSITION
+                                if (isAdded && view != null && targetIdx != RecyclerView.NO_POSITION) {
+                                    dualPaneHost?.requestActivatePane(paneId)
+                                    onTabSelected(targetIdx)
+                                }
+                            }
+                            tabHoverSwitchRunnable = r
+                            paneDragHandler.postDelayed(r, DualPaneLogic.TAB_HOVER_SWITCH_DELAY_MS)
+                        }
+                    } else {
+                        cancelTabHoverSwitch()
+                    }
+                    true
+                }
+                android.view.DragEvent.ACTION_DROP -> {
+                    val child = tabRv.findChildViewUnder(event.x, event.y)
+                    val pos = child?.let { tabRv.getChildAdapterPosition(it) } ?: RecyclerView.NO_POSITION
+                    cancelTabHoverSwitch()
+                    if (pos != RecyclerView.NO_POSITION) {
+                        dualPaneHost?.onPaneDragDroppedOnTab(paneId, pos, payload)
+                        true
+                    } else {
+                        false
+                    }
+                }
+                android.view.DragEvent.ACTION_DRAG_EXITED,
+                android.view.DragEvent.ACTION_DRAG_ENDED -> {
+                    cancelTabHoverSwitch()
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
+    private fun cancelTabHoverSwitch() {
+        tabHoverSwitchRunnable?.let { paneDragHandler.removeCallbacks(it) }
+        tabHoverSwitchRunnable = null
+        pendingHoverTabIndex = RecyclerView.NO_POSITION
+    }
+
+    private fun showCompactPathJumpMenu(anchor: View) {
+        val trail = viewModel.currentTrailData
+        if (viewModel.destination != ExplorerDestination.DIRECTORY || trail == null) {
+            showNavigateToPathDialog()
+            return
+        }
+        activePopupMenu?.dismiss()
+        val popup = androidx.appcompat.widget.PopupMenu(anchor.context, anchor)
+        activePopupMenu = popup
+        val rootMap = NavigationRootMapLiveData.value.orEmpty()
+        trail.trail.forEachIndexed { idx, path ->
+            val label = rootMap[path]?.getName(anchor.context) ?: path.name.ifBlank { "/" }
+            popup.menu.add(Menu.NONE, idx, idx, label)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            trail.trail.getOrNull(item.itemId)?.let { navigateTo(it) }
+            true
+        }
+        popup.setOnDismissListener { if (activePopupMenu === popup) activePopupMenu = null }
+        popup.show()
+    }
+
+    private fun updatePhoneCompactDualHeader() {
+        val header = binding.phoneDualHeaderBinding ?: return
+        val canUp = when (viewModel.destination) {
+            ExplorerDestination.HOME -> false
+            ExplorerDestination.RECENTS, ExplorerDestination.FAVORITES, ExplorerDestination.TRASH -> true
+            ExplorerDestination.DIRECTORY -> viewModel.canNavigateUpBreadcrumb || canReturnHomeFromDirectory()
+        }
+        header.paneCompactUpButton.isEnabled = canUp
+        header.paneCompactUpButton.alpha = if (canUp) 1f else 0.34f
+        header.paneCompactTabsRecyclerView.isVisible = isDualPaneActive
+    }
+
+    private fun setupCompareBannerUi() {
+        val banner = binding.compareBannerBinding ?: return
+        banner.dualPaneCompareSelectDiffsButton.setOnClickListener {
+            dualPaneHost?.requestSelectCompareDifferences(paneId)
+        }
+        banner.dualPaneCompareNextDiffButton.setOnClickListener {
+            dualPaneHost?.requestJumpNextCompareDifference(paneId)
+        }
+        banner.dualPaneCompareCloseButton.setOnClickListener {
+            dualPaneHost?.dualPaneViewModel?.setCompareMode(false)
+        }
+        expandTouchTargetMin48dp(banner.dualPaneCompareCloseButton)
+    }
+
+    private fun updateCompareBannerUi() {
+        val banner = binding.compareBannerBinding ?: return
+        val dpVm = dualPaneHost?.dualPaneViewModel
+        // Keep Compare banner consistently visible on BOTH panes while Compare Mode is active
+        // (slightly dimmed on inactive pane) so tapping the inactive pane never causes a jump (MAJ-9).
+        val show = isDualPaneActive && dpVm?.isCompareMode == true
+        banner.dualPaneCompareBanner.isVisible = show
+        if (!show) return
+        banner.dualPaneCompareBanner.alpha = if (isActivePane) 1f else 0.72f
+
+        // Single 40dp row on normal phones & wide panes (>=320dp); compact 2-row only on narrow <320dp desktop panes.
+        val isNarrowPane = isDesktopSplitLayout &&
+            computeEstimatedDesktopPaneWidthDp(dualPaneHost?.isDesktopSidebarOpen() ?: true) < 320
+        val actionsRow = banner.dualPaneCompareActionsRow
+        if (isNarrowPane) {
+            if (actionsRow.parent !== banner.dualPaneCompareWrappedHost) {
+                (actionsRow.parent as? ViewGroup)?.removeView(actionsRow)
+                banner.dualPaneCompareWrappedHost.addView(actionsRow)
+            }
+            banner.dualPaneCompareWrappedHost.isVisible = true
+        } else {
+            if (actionsRow.parent !== banner.dualPaneCompareTopRow) {
+                (actionsRow.parent as? ViewGroup)?.removeView(actionsRow)
+                val closeIdx = banner.dualPaneCompareTopRow.indexOfChild(banner.dualPaneCompareCloseButton)
+                val insertIdx = if (closeIdx >= 0) closeIdx else banner.dualPaneCompareTopRow.childCount
+                banner.dualPaneCompareTopRow.addView(actionsRow, insertIdx)
+            }
+            banner.dualPaneCompareWrappedHost.isVisible = false
+        }
+
+        val result = dpVm.compareResult
+        val summary = if (isPrimaryPane) result?.primary else result?.secondary
+        if (summary == null) {
+            banner.dualPaneCompareSummaryText.setText(R.string.dual_pane_compare_short)
+            banner.dualPaneCompareSelectDiffsButton.isVisible = false
+            banner.dualPaneCompareNextDiffButton.isVisible = false
+            banner.dualPaneCompareWrappedHost.isVisible = false
+            return
+        }
+        val diffs = summary.totalActionableDiffs
+        val otherDiffs = summary.differentSizeCount + summary.typeMismatchCount
+        if (diffs == 0 && summary.typeMismatchCount == 0) {
+            banner.dualPaneCompareSummaryText.setText(R.string.dual_pane_compare_summary_identical)
+        } else {
+            val parts = ArrayList<String>(3)
+            if (summary.uniqueCount > 0) {
+                parts += getQuantityString(
+                    R.plurals.dual_pane_compare_unique_count,
+                    summary.uniqueCount,
+                    summary.uniqueCount
+                )
+            }
+            if (summary.newerCount > 0) {
+                parts += getQuantityString(
+                    R.plurals.dual_pane_compare_newer_count,
+                    summary.newerCount,
+                    summary.newerCount
+                )
+            }
+            if (otherDiffs > 0) {
+                parts += getQuantityString(
+                    R.plurals.dual_pane_compare_diff_count,
+                    otherDiffs,
+                    otherDiffs
+                )
+            }
+            banner.dualPaneCompareSummaryText.text = parts.joinToString(" · ")
+        }
+        val hasButtons = diffs > 0 || summary.typeMismatchCount > 0
+        banner.dualPaneCompareSelectDiffsButton.isVisible = diffs > 0
+        banner.dualPaneCompareNextDiffButton.isVisible = hasButtons
+        if (!hasButtons) {
+            banner.dualPaneCompareWrappedHost.isVisible = false
+        }
+    }
+
+    private fun applyDualPaneVisualState(enabled: Boolean) {
+        if (!isAdded || view == null || !this::binding.isInitialized) return
+        if (isDesktopSplitLayout) {
+            binding.desktopTabStrip?.setCompactTabMode(enabled)
+            desktopChrome?.setPaneChromeCapabilities(
+                allowSidebarToggle = isPrimaryPane,
+                allowTransfers = isPrimaryPane,
+                allowDualPaneToggle = isPrimaryPane && !enabled && viewModel.pickOptions == null
+            )
+            desktopChrome?.setSidebarOpen(dualPaneHost?.isDesktopSidebarOpen() ?: true)
+            updateDesktopToolbarActions()
+        } else {
+            binding.appBarLayout?.isVisible = !enabled
+            binding.phoneDualHeaderBinding?.phoneDualPaneHeader?.isVisible = enabled
+            if (this::adapter.isInitialized) {
+                adapter.isCompactDualPaneMobile = enabled
+            }
+            if (enabled) {
+                val colors = desktopChromeColors ?: DesktopChromeColors.resolve(requireContext()).also {
+                    desktopChromeColors = it
+                }
+                binding.phonePaneCard?.apply {
+                    radius = 16f * resources.displayMetrics.density
+                    setCardBackgroundColor(colors.cardSurface)
+                }
+                binding.phoneDualHeaderBinding?.phoneDualPaneHeader
+                    ?.setBackgroundColor(colors.columnHeaderSurface)
+                binding.speedDialView?.close(false)
+                binding.speedDialView?.isVisible = false
+                binding.persistentBarLayout.fitsSystemWindows = false
+                binding.coordinatorLayout?.fitsSystemWindows = false
+                (binding.contentLayout as? CoordinatorScrollingFrameLayout)?.handleWindowInsets = false
+                // Detach AppBarLayout.ScrollingViewBehavior while appBarLayout is GONE so CoordinatorLayout
+                // does not preserve the old 540px single-pane AppBar top offset inside PRIMARY!
+                (binding.contentLayout.layoutParams as? androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams)?.let { lp ->
+                    if (lp.behavior != null) {
+                        lp.behavior = null
+                        binding.contentLayout.layoutParams = lp
+                    }
+                }
+                binding.contentLayout.translationY = 0f
+                binding.recyclerView.setOnApplyWindowInsetsListener(null)
+                lastBottomSystemInsetPx = 0
+                val pad8 = (8f * resources.displayMetrics.density).roundToInt()
+                binding.recyclerView.updatePaddingRelative(bottom = pad8)
+                phoneFastScroller?.setPadding(0, 0, 0, 0)
+                binding.contentLayout.updatePaddingRelative(top = 0, bottom = 0)
+                binding.contentLayout.requestLayout()
+                if (this::homeController.isInitialized) {
+                    homeController.setBottomPadding(pad8)
+                }
+                binding.trashBinding.trashRecyclerView.updatePaddingRelative(bottom = pad8)
+                updateUndoPillMargins()
+            } else {
+                binding.phonePaneCard?.apply {
+                    radius = 0f
+                    strokeWidth = 0
+                    setCardBackgroundColor(Color.TRANSPARENT)
+                }
+                binding.persistentBarLayout.fitsSystemWindows = true
+                binding.coordinatorLayout?.fitsSystemWindows = true
+                (binding.contentLayout as? CoordinatorScrollingFrameLayout)?.handleWindowInsets = true
+                (binding.contentLayout.layoutParams as? androidx.coordinatorlayout.widget.CoordinatorLayout.LayoutParams)?.let { lp ->
+                    if (lp.behavior == null) {
+                        lp.behavior = (binding.contentLayout as? CoordinatorScrollingFrameLayout)?.behavior
+                            ?: com.google.android.material.appbar.AppBarLayout.ScrollingViewBehavior()
+                        binding.contentLayout.layoutParams = lp
+                    }
+                }
+                binding.appBarLayout?.setExpanded(true, false)
+                phoneFastScrollerInsetsListener?.let {
+                    binding.recyclerView.setOnApplyWindowInsetsListener(it)
+                }
+                binding.recyclerView.updatePaddingRelative(bottom = initialPhoneRecyclerBottomPaddingPx)
+                val showFab = viewModel.pickOptions == null &&
+                    viewModel.destination == ExplorerDestination.DIRECTORY
+                binding.speedDialView?.isVisible = showFab
+                binding.contentLayout.requestLayout()
+                ViewCompat.requestApplyInsets(binding.contentLayout)
+                ViewCompat.requestApplyInsets(binding.recyclerView)
+            }
+            setHasOptionsMenu(isPrimaryPane && !enabled)
+            if (isPrimaryPane && !enabled) {
+                binding.toolbar?.let { (activity as? AppCompatActivity)?.setSupportActionBar(it) }
+            }
+            updatePhoneCompactDualHeader()
+            updateOverlayToolbar()
+            updateBottomToolbar()
+        }
+        if (this::adapter.isInitialized && adapter.itemCount > 0) {
+            adapter.notifyItemRangeChanged(0, adapter.itemCount, FileListAdapter.PAYLOAD_STATE_CHANGED)
+        }
+        applyActivePaneVisualState()
+        updateCompareBannerUi()
+        updateSpanCount()
+        publishPaneSnapshotToHost()
+    }
+
+    private fun applyActivePaneVisualState() {
+        if (!isAdded || view == null || !this::binding.isInitialized) return
+        val active = isActivePane
+        val dualOn = isDualPaneActive
+        if (isDesktopSplitLayout) {
+            val colors = desktopChromeColors ?: return
+            val highlightBorder = (dualOn && active) || isPaneDropBorderHighlighted
+            val borderColor = if (highlightBorder) colors.activePaneBorder else colors.cardBorder
+            val card = binding.desktopContentCardLayout
+            if (card != null) {
+                card.setActiveBorderStyle(highlightBorder, borderColor)
+                chromeTabStripDecoration?.setActiveBorderStyle(highlightBorder, borderColor)
+                val targetTopMargin = if (binding.tabBarContainer.isVisible) -card.strokeWidthPx else 0
+                val lp = card.layoutParams as? ViewGroup.MarginLayoutParams
+                if (lp != null && lp.topMargin != targetTopMargin) {
+                    lp.topMargin = targetTopMargin
+                    card.layoutParams = lp
+                }
+                syncDesktopActiveTabCutout()
+                binding.tabBarRecyclerView.invalidateItemDecorations()
+            }
+            desktopChrome?.setActivePaneVisual(!dualOn || active)
+        } else {
+            val card = binding.phonePaneCard
+            if (dualOn && card != null) {
+                val colors = desktopChromeColors ?: DesktopChromeColors.resolve(requireContext()).also {
+                    desktopChromeColors = it
+                }
+                val d = resources.displayMetrics.density
+                val highlight = active || isPaneDropBorderHighlighted
+                card.strokeWidth = if (highlight) {
+                    (1.5f * d).roundToInt().coerceAtLeast(2)
+                } else {
+                    (1f * d).roundToInt().coerceAtLeast(1)
+                }
+                card.strokeColor = if (highlight) colors.activePaneBorder else colors.cardBorder
+            }
+            binding.phoneDualHeaderBinding?.phoneDualPaneHeader?.alpha = if (active) 1f else 0.78f
+        }
+    }
+
+    private fun computeDisplayTitleForCurrent(): String = when (viewModel.destination) {
+        ExplorerDestination.HOME -> getString(R.string.home_title)
+        ExplorerDestination.RECENTS -> getString(R.string.home_recents_title)
+        ExplorerDestination.FAVORITES -> getString(R.string.favorites_title)
+        ExplorerDestination.TRASH -> getString(R.string.trash_title)
+        ExplorerDestination.DIRECTORY -> {
+            if (viewModel.hasTrail) {
+                val p = viewModel.currentPath
+                NavigationRootMapLiveData.value?.get(p)?.getName(requireContext())
+                    ?: p.name.ifBlank { p.toUserFriendlyString() }
+            } else {
+                getString(R.string.file_list_title)
+            }
+        }
+    }
+
+    private fun publishPaneSnapshotToHost() {
+        val dpVm = dualPaneHost?.dualPaneViewModel ?: return
+        if (!isAdded || view == null) return
+        val dest = viewModel.destination
+        val path = if (viewModel.hasTrail) viewModel.currentPath else null
+        val selected = viewModel.selectedFiles
+        val snapshot = DualPaneViewModel.PaneStateSnapshot(
+            paneId = paneId,
+            destination = dest,
+            currentPath = path,
+            displayTitle = computeDisplayTitleForCurrent(),
+            isCurrentDirReadOnly = path?.fileSystem?.isReadOnly == true,
+            isLoading = viewModel.fileListLiveData.value is Loading && dest == ExplorerDestination.DIRECTORY,
+            isSearching = viewModel.searchState.isSearching,
+            searchQuery = viewModel.searchViewQuery,
+            selectedCount = selected.size,
+            anySelectedReadOnly = selected.any { it.path.fileSystem.isReadOnly },
+            allSelectedArchive = selected.isNotEmpty() && selected.all { it.path.isArchivePath },
+            canNavigateUp = dest != ExplorerDestination.HOME &&
+                (viewModel.canNavigateUpBreadcrumb || canReturnHomeFromDirectory()),
+            tabCount = viewModel.tabsLiveData.value?.size ?: 1
+        )
+        dpVm.updatePaneSnapshot(snapshot)
+        if (!isDesktopSplitLayout && isDualPaneActive) {
+            updatePhoneCompactDualHeader()
+        }
+    }
+
+    fun pushCompareEntriesToHost() {
+        val dpVm = dualPaneHost?.dualPaneViewModel ?: return
+        if (!dpVm.isCompareMode || !isAdded || view == null || !viewModel.hasTrail) return
+        if (viewModel.destination != ExplorerDestination.DIRECTORY || viewModel.searchState.isSearching) {
+            return
+        }
+        val pathUri = viewModel.currentPath.toUri().toString()
+        val entries = adapter.list.map { item ->
+            val isDir = item.attributes.isDirectory
+            val size = if (isDir) 0L else runCatching { item.attributes.size() }.getOrDefault(0L)
+            val mtime = if (isDir) 0L else runCatching {
+                item.attributes.lastModifiedTime().toMillis()
+            }.getOrDefault(0L)
+            DualPaneCompareEngine.ComparableEntry(
+                key = item.path.toUri().toString(),
+                name = item.name,
+                isDirectory = isDir,
+                sizeBytes = size,
+                lastModifiedMs = mtime
+            )
+        }
+        dpVm.updatePaneCompareEntries(paneId, pathUri, entries)
+    }
+
+    fun selectCompareDifferencesInPane() {
+        val result = dualPaneHost?.dualPaneViewModel?.compareResult ?: return
+        val summary = if (isPrimaryPane) result.primary else result.secondary
+        val diffKeys = DualPaneCompareEngine.selectDifferenceKeys(summary)
+        if (diffKeys.isEmpty()) {
+            showToast(R.string.dual_pane_compare_no_diffs)
+            return
+        }
+        val matching = adapter.list.filter { it.path.toUri().toString() in diffKeys }
+        if (matching.isEmpty()) {
+            showToast(R.string.dual_pane_compare_no_diffs)
+            return
+        }
+        viewModel.replaceSelectedFiles(matching.toCollection(fileItemSetOf()))
+    }
+
+    fun jumpToNextCompareDifferenceInPane() {
+        val result = dualPaneHost?.dualPaneViewModel?.compareResult ?: return
+        val summary = if (isPrimaryPane) result.primary else result.secondary
+        val diffPositions = adapter.list.mapIndexedNotNull { idx, item ->
+            val st = summary.statusByKey[item.path.toUri().toString()]
+            if (st == DualPaneCompareEngine.CompareStatus.UNIQUE ||
+                st == DualPaneCompareEngine.CompareStatus.NEWER ||
+                st == DualPaneCompareEngine.CompareStatus.DIFFERENT_SIZE ||
+                st == DualPaneCompareEngine.CompareStatus.TYPE_MISMATCH
+            ) idx else null
+        }
+        if (diffPositions.isEmpty()) {
+            showToast(R.string.dual_pane_compare_no_diffs)
+            return
+        }
+        val nextPos = diffPositions.firstOrNull { it > lastCompareJumpCursor } ?: diffPositions.first()
+        lastCompareJumpCursor = nextPos
+        val offset = (binding.recyclerView.height / 4).coerceAtLeast(0)
+        layoutManager.scrollToPositionWithOffset(nextPos, offset)
+        adapter.list.getOrNull(nextPos)?.let { adapter.triggerHighlight(it.path) }
+    }
+
+    fun prepareForDualPaneModeTransition(enteringDualPane: Boolean) {
+        if (!isAdded || view == null) return
+        collapseSearchView()
+        if (!isDesktopSplitLayout) {
+            overlayActionMode?.let { if (it.isActive) it.finish() }
+        }
+        if (bottomActionMode.isActive && viewModel.pickOptions == null) {
+            suppressPasteClearOnFinish = true
+            try {
+                bottomActionMode.finish()
+            } finally {
+                suppressPasteClearOnFinish = false
+            }
+        }
+    }
+
+    fun resetTransientUiForHostSwap() {
+        if (!isAdded || view == null) return
+        resetTransientTabUiState()
+    }
+
+    fun exportTabsForHostTransfer(): FileListViewModel.TabsTransferSnapshot =
+        viewModel.exportTabsSnapshot(layoutManager.onSaveInstanceState())
+
+    fun importTabsFromHostTransfer(
+        snapshot: FileListViewModel.TabsTransferSnapshot,
+        clearReturnToCaller: Boolean
+    ) {
+        val scrollState = viewModel.importTabsSnapshot(snapshot, clearReturnToCaller)
+        if (scrollState != null) {
+            layoutManager.onRestoreInstanceState(scrollState)
+        }
+        updateDesktopChromeHeaderAndColumns()
+        updatePhoneCompactDualHeader()
+        publishPaneSnapshotToHost()
+    }
+
+    fun navigateToDestinationFromHost(destination: ExplorerDestination) {
+        when (destination) {
+            ExplorerDestination.HOME -> navigateToHome()
+            ExplorerDestination.RECENTS -> navigateToRecents()
+            ExplorerDestination.FAVORITES -> navigateToFavorites()
+            ExplorerDestination.TRASH -> navigateToTrash()
+            ExplorerDestination.DIRECTORY -> navigateToDefaultRoot()
+        }
+    }
+
+    fun reloadCurrentDirectorySilently() {
+        if (viewModel.destination == ExplorerDestination.DIRECTORY && !viewModel.searchState.isSearching) {
+            viewModel.reload()
+        }
+    }
+
+    fun currentDirectoryPathOrNull(): Path? =
+        if (viewModel.destination == ExplorerDestination.DIRECTORY && viewModel.hasTrail) {
+            viewModel.currentPath
+        } else {
+            null
+        }
+
+    fun canonicalDirectoryPathStringOrNull(): String? =
+        currentDirectoryPathOrNull()?.let { canonicalPathString(it) }
+
+    fun getSelectedFilesList(): List<FileItem> = viewModel.selectedFiles.toList()
+
+    fun handleDropOnTab(tabIndex: Int, payload: DesktopDragPayload) {
+        val tab = viewModel.tabsLiveData.value.orEmpty().getOrNull(tabIndex) ?: return
+        if (tab.destination != ExplorerDestination.DIRECTORY) {
+            showToast(R.string.dual_pane_err_target_not_dir)
+            return
+        }
+        dualPaneHost?.requestActivatePane(paneId)
+        onDropFilesOnDirectoryFromHost(payload, tab.trailData.currentPath)
+    }
+
+    fun currentSearchQuery(): String = viewModel.searchViewQuery
+
+    fun onExternalSearchQueryChanged(query: String) {
+        viewModel.isSearchViewExpanded = true
+        handleSearchQueryChanged(query)
+        updateBackCallbackEnabled()
+    }
+
+    fun onExternalSearchSubmitted(query: String) {
+        submitSearchQuery(query)
+    }
+
+    fun onExternalSearchClosed() {
+        debouncedSearchRunnable.cancel()
+        viewModel.isSearchViewExpanded = false
+        viewModel.searchViewQuery = ""
+        stopSearchAndRestoreImmediately()
+        publishPaneSnapshotToHost()
+        updateBackCallbackEnabled()
+    }
+
+    fun triggerCutSelected() {
+        if (viewModel.selectedFiles.isNotEmpty()) cutFiles(viewModel.selectedFiles)
+    }
+
+    fun triggerCopyOrExtractSelected() {
+        if (viewModel.selectedFiles.isNotEmpty()) copyFiles(viewModel.selectedFiles)
+    }
+
+    fun triggerDeleteSelected() {
+        if (viewModel.selectedFiles.isNotEmpty()) confirmDeleteFiles(viewModel.selectedFiles)
+    }
+
+    fun triggerSelectAll() {
+        selectAllFiles()
+    }
+
+    fun showSelectionOverflowPopup(anchor: View) {
+        showOverlayMoreOptionsDialog()
+    }
+
+    fun clearSharedClipboard() {
+        viewModel.clearPasteState()
+    }
+
+    fun pasteIntoCurrentDirectory() {
+        if (viewModel.destination == ExplorerDestination.DIRECTORY &&
+            viewModel.hasTrail &&
+            !viewModel.currentPath.fileSystem.isReadOnly
+        ) {
+            pasteFiles(viewModel.currentPath)
+        }
+    }
+
+    fun requestFocusOnList() {
+        if (isAdded && view != null) {
+            binding.recyclerView.requestFocus()
+        }
+    }
+
     // endregion
 
     @Parcelize
-    class Args(val intent: Intent) : ParcelableArgs
+    class Args(
+        val intent: Intent,
+        val paneId: DualPaneLogic.PaneId = DualPaneLogic.PaneId.PRIMARY
+    ) : ParcelableArgs
 
     private class Binding private constructor(
         val root: View,
-        val drawerLayout: DrawerLayout? = null,
-        val persistentDrawerLayout: PersistentDrawerLayout? = null,
-        val navigationFragment: View? = null,
-        val desktopRootOverlayHost: FrameLayout? = null,
         val desktopRightPane: DesktopRightPaneLayout? = null,
+        val desktopTabStrip: DesktopTabStripLayout? = null,
         val desktopContentCardLayout: DesktopContentCardLayout? = null,
         val desktopChromeBinding: FileListFragmentDesktopChromeIncludeBinding? = null,
+        val phoneDualHeaderBinding: FileListFragmentPhoneDualHeaderIncludeBinding? = null,
+        val compareBannerBinding: DualPaneCompareBannerIncludeBinding? = null,
         val desktopNautilusPill: MaterialCardView? = null,
         val desktopNautilusText: TextView? = null,
         val desktopNautilusClearButton: ImageButton? = null,
-        val desktopContextMenuAnchor: View? = null,
+        val phonePaneCard: MaterialCardView? = null,
         val persistentBarLayout: PersistentBarLayout,
+        val coordinatorLayout: androidx.coordinatorlayout.widget.CoordinatorLayout? = null,
         val appBarLayout: CoordinatorAppBarLayout? = null,
         val toolbar: Toolbar? = null,
         val overlayToolbar: Toolbar? = null,
@@ -5529,6 +6698,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 val includeBinding = FileListFragmentIncludeBinding.bind(bindingRoot)
                 val contentBinding = FileListFragmentContentIncludeBinding.bind(bindingRoot)
                 val bottomBarBinding = FileListFragmentBottomBarIncludeBinding.bind(bindingRoot)
+                val compareBannerBinding = DualPaneCompareBannerIncludeBinding.bind(bindingRoot)
                 val homeBinding = HomeDashboardIncludeBinding.bind(
                     bindingRoot.findViewById(R.id.homeSwipeRefreshLayout)
                 )
@@ -5541,18 +6711,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     val desktopChrome = FileListFragmentDesktopChromeIncludeBinding.bind(bindingRoot)
                     Binding(
                         root = bindingRoot,
-                        drawerLayout = null,
-                        persistentDrawerLayout = includeBinding.persistentDrawerLayout,
-                        navigationFragment = includeBinding.navigationFragment,
-                        desktopRootOverlayHost = includeBinding.desktopRootOverlayHost,
                         desktopRightPane = includeBinding.desktopRightPane,
+                        desktopTabStrip = includeBinding.desktopTabStrip,
                         desktopContentCardLayout = includeBinding.desktopContentCardLayout,
                         desktopChromeBinding = desktopChrome,
+                        phoneDualHeaderBinding = null,
+                        compareBannerBinding = compareBannerBinding,
                         desktopNautilusPill = contentBinding.desktopNautilusPill,
                         desktopNautilusText = contentBinding.desktopNautilusText,
                         desktopNautilusClearButton = contentBinding.desktopNautilusClearButton,
-                        desktopContextMenuAnchor = includeBinding.desktopContextMenuAnchor,
+                        phonePaneCard = null,
                         persistentBarLayout = includeBinding.persistentBarLayout,
+                        coordinatorLayout = null,
                         appBarLayout = null,
                         toolbar = null,
                         overlayToolbar = null,
@@ -5577,12 +6747,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 } else {
                     val appBarBinding = FileListFragmentAppBarIncludeBinding.bind(bindingRoot)
                     val speedDialBinding = FileListFragmentSpeedDialIncludeBinding.bind(bindingRoot)
+                    val phoneDualHeader = FileListFragmentPhoneDualHeaderIncludeBinding.bind(bindingRoot)
                     Binding(
                         root = bindingRoot,
-                        drawerLayout = includeBinding.drawerLayout,
-                        persistentDrawerLayout = null,
-                        navigationFragment = includeBinding.navigationFragment,
+                        desktopRightPane = null,
+                        desktopTabStrip = null,
+                        desktopContentCardLayout = null,
+                        desktopChromeBinding = null,
+                        phoneDualHeaderBinding = phoneDualHeader,
+                        compareBannerBinding = compareBannerBinding,
+                        phonePaneCard = includeBinding.phonePaneCard,
                         persistentBarLayout = includeBinding.persistentBarLayout,
+                        coordinatorLayout = includeBinding.coordinatorLayout,
                         appBarLayout = appBarBinding.appBarLayout,
                         toolbar = appBarBinding.toolbar,
                         overlayToolbar = appBarBinding.overlayToolbar,
@@ -5612,6 +6788,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     private class MenuBinding private constructor(
         val menu: Menu,
         val transfersItem: MenuItem,
+        val dualPaneItem: MenuItem,
         val searchItem: MenuItem,
         val viewSortItem: MenuItem,
         val moreOptionsItem: MenuItem
@@ -5622,6 +6799,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 return MenuBinding(
                     menu,
                     menu.findItem(R.id.action_transfers),
+                    menu.findItem(R.id.action_dual_pane),
                     menu.findItem(R.id.action_search),
                     menu.findItem(R.id.action_view_sort),
                     menu.findItem(R.id.action_more_options)

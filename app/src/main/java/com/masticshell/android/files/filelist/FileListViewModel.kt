@@ -223,6 +223,67 @@ class FileListViewModel : ViewModel() {
         return true
     }
 
+    data class TabsTransferSnapshot(
+        val tabs: List<ExplorerTab>,
+        val activeTabIndex: Int,
+        val cachedRecents: List<FileItem>,
+        val cachedFavorites: List<FileItem>
+    )
+
+    fun exportTabsSnapshot(currentScrollState: Parcelable?): TabsTransferSnapshot {
+        snapshotActiveTab(currentScrollState)
+        val cloned = tabs.map { tab ->
+            ExplorerTab(
+                id = tab.id,
+                destination = tab.destination,
+                trailData = tab.trailData.deepCopy(),
+                title = tab.title,
+                scrollState = tab.scrollState,
+                canReturnHomeOnBack = tab.canReturnHomeOnBack,
+                entryTrailIndex = tab.entryTrailIndex,
+                returnDestination = tab.returnDestination,
+                returnToCallerOnBack = tab.returnToCallerOnBack,
+                history = tab.history.copy(),
+                historyScrollStates = tab.historyScrollStates.toMutableMap()
+            )
+        }
+        return TabsTransferSnapshot(
+            tabs = cloned,
+            activeTabIndex = activeTabIndex.coerceIn(0, (cloned.size - 1).coerceAtLeast(0)),
+            cachedRecents = cachedRecents.toList(),
+            cachedFavorites = cachedFavorites.toList()
+        )
+    }
+
+    fun importTabsSnapshot(
+        snapshot: TabsTransferSnapshot,
+        clearReturnToCaller: Boolean = false
+    ): Parcelable? {
+        if (snapshot.tabs.isEmpty()) return null
+        clearSelectedFiles()
+        stopSearching()
+        lastDirectoryPath = null
+        lastDirectoryFiles = null
+        cachedRecents = snapshot.cachedRecents.toList()
+        cachedFavorites = snapshot.cachedFavorites.toList()
+
+        val imported = snapshot.tabs.map { tab ->
+            tab.copy(
+                trailData = tab.trailData.deepCopy(),
+                returnToCallerOnBack = if (clearReturnToCaller) false else tab.returnToCallerOnBack,
+                history = tab.history.copy(),
+                historyScrollStates = tab.historyScrollStates.toMutableMap()
+            )
+        }
+        nextTabId = DualPaneLogic.computeNextTabIdAfterImport(nextTabId, imported.map { it.id })
+        tabs.clear()
+        tabs.addAll(imported)
+        val targetIndex = snapshot.activeTabIndex.coerceIn(0, tabs.lastIndex)
+        val target = tabs[targetIndex]
+        activateTab(targetIndex, target)
+        return target.scrollState
+    }
+
     fun closeOtherTabs(keepIndex: Int, currentScrollState: Parcelable?): Parcelable? {
         if (tabs.size <= 1 || keepIndex !in tabs.indices) return null
         val wasKeepActive = keepIndex == activeTabIndex
@@ -455,7 +516,7 @@ class FileListViewModel : ViewModel() {
     var lastDirectoryPath: Path? = null
     var lastDirectoryFiles: List<FileItem>? = null
 
-    fun navigateTo(lastState: Parcelable, path: Path) {
+    fun navigateTo(lastState: Parcelable?, path: Path) {
         trailLiveData.navigateTo(lastState, path)
         if (_destinationLiveData.value != ExplorerDestination.DIRECTORY) {
             _destinationLiveData.value = ExplorerDestination.DIRECTORY
@@ -486,7 +547,7 @@ class FileListViewModel : ViewModel() {
 
     val currentPathLiveData = trailLiveData.map { it.currentPath }
     val currentPath: Path
-        get() = currentPathLiveData.valueCompat
+        get() = currentPathLiveData.value ?: trailLiveData.valueCompat.currentPath
 
     private val _searchStateLiveData = MutableLiveData(SearchState(false, ""))
     val searchStateLiveData: LiveData<SearchState> = _searchStateLiveData
@@ -546,7 +607,8 @@ class FileListViewModel : ViewModel() {
 
     val breadcrumbLiveData: LiveData<BreadcrumbData> = BreadcrumbLiveData(trailLiveData)
     val canNavigateUpBreadcrumb: Boolean
-        get() = breadcrumbLiveData.valueCompat.selectedIndex > 0
+        get() = breadcrumbLiveData.value?.let { it.selectedIndex > 0 }
+            ?: ((trailLiveData.currentTrailData?.currentIndex ?: 0) > 0)
 
     private val _viewTypeLiveData = FileViewTypeLiveData(currentPathLiveData)
     val viewTypeLiveData: LiveData<FileViewType> = _viewTypeLiveData
@@ -688,6 +750,7 @@ class FileListViewModel : ViewModel() {
     companion object {
         const val MAX_TABS = 10
         private val _pasteStateLiveData = MutableLiveData(PasteState())
+        val sharedPasteStateLiveData: LiveData<PasteState> = _pasteStateLiveData
     }
 
     private class FileListSwitchMapLiveData(
@@ -711,6 +774,7 @@ class FileListViewModel : ViewModel() {
             val needsLoader = dest == ExplorerDestination.DIRECTORY ||
                 (dest == ExplorerDestination.HOME && searchState.isSearching)
             if (!needsLoader) {
+                close()
                 return
             }
             val path = pathLiveData.value ?: return

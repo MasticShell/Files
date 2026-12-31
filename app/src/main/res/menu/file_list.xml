@@ -21,6 +21,13 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/action_dual_pane"
+        android:icon="@drawable/ic_dual_pane_control_normal_24dp"
+        android:orderInCategory="95"
+        android:title="@string/dual_pane_toggle_short"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/action_search"
         android:icon="@drawable/search_icon_control_normal_24dp"
         android:orderInCategory="100"

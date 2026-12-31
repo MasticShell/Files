@@ -38,7 +38,9 @@ import kotlin.math.roundToInt
 
 class TabBarAdapter(
     private val isDesktopStyle: Boolean = false,
+    private val isPhoneDualCompactStyle: Boolean = false,
     private val onSelectTab: (Int) -> Unit,
+    private val onActiveTabClicked: ((View) -> Unit)? = null,
     private val onCloseTab: (Int) -> Unit,
     private val onDuplicateTab: ((Int) -> Unit)? = null,
     private val onCloseOtherTabs: ((Int) -> Unit)? = null,
@@ -106,6 +108,27 @@ class TabBarAdapter(
             )
         } else {
             val b = TabBarItemBinding.inflate(inflater, parent, false)
+            if (isPhoneDualCompactStyle) {
+                val d = parent.context.resources.displayMetrics.density
+                b.tabCard.layoutParams = (b.tabCard.layoutParams as ViewGroup.MarginLayoutParams).apply {
+                    height = (28f * d).roundToInt()
+                    marginEnd = (4f * d).roundToInt()
+                    topMargin = (2f * d).roundToInt()
+                    bottomMargin = (2f * d).roundToInt()
+                }
+                b.tabCard.radius = 14f * d
+                b.tabIcon.layoutParams = b.tabIcon.layoutParams.apply {
+                    width = (14f * d).roundToInt()
+                    height = (14f * d).roundToInt()
+                }
+                b.tabTitle.textSize = 11.5f
+                b.tabTitle.maxWidth = (118f * d).roundToInt()
+                b.tabCloseButton.layoutParams = b.tabCloseButton.layoutParams.apply {
+                    width = (20f * d).roundToInt()
+                    height = (20f * d).roundToInt()
+                }
+                (b.tabCard.getChildAt(0))?.setPaddingRelative((8f * d).roundToInt(), 0, (6f * d).roundToInt(), 0)
+            }
             ViewHolder(
                 rootView = b.root,
                 cardView = b.tabCard,
@@ -116,9 +139,15 @@ class TabBarAdapter(
             )
         }
 
-        holder.tabContainer.setOnClickListener {
+        holder.tabContainer.setOnClickListener { v ->
             val pos = holder.bindingAdapterPosition
-            if (pos != RecyclerView.NO_POSITION) onSelectTab(pos)
+            if (pos != RecyclerView.NO_POSITION) {
+                if (isPhoneDualCompactStyle && pos in currentList.indices && currentList[pos].isActive && onActiveTabClicked != null) {
+                    onActiveTabClicked.invoke(v)
+                } else {
+                    onSelectTab(pos)
+                }
+            }
         }
         holder.tabCloseButton.setOnClickListener {
             val pos = holder.bindingAdapterPosition
@@ -293,14 +322,16 @@ class TabBarAdapter(
             holder.isCloseButtonHovered = false
             holder.tabContainer.isActivated = false
         } else {
+            val activeBgAttr = com.google.android.material.R.attr.colorPrimaryContainer
+            val activeFgAttr = com.google.android.material.R.attr.colorOnPrimaryContainer
             val bgColor = resolveAttrColor(
                 context,
-                if (row.isActive) com.google.android.material.R.attr.colorSecondaryContainer
+                if (row.isActive) activeBgAttr
                 else com.google.android.material.R.attr.colorSurfaceContainerHigh
             )
             val fgColor = resolveAttrColor(
                 context,
-                if (row.isActive) com.google.android.material.R.attr.colorOnSecondaryContainer
+                if (row.isActive) activeFgAttr
                 else com.google.android.material.R.attr.colorOnSurfaceVariant
             )
             holder.cardView?.setCardBackgroundColor(bgColor)
@@ -309,7 +340,7 @@ class TabBarAdapter(
             holder.tabCloseButton.imageTintList = ColorStateList.valueOf(fgColor)
             val showClose = row.totalCount > 1
             holder.tabCloseButton.isVisible = showClose
-            val endPadPx = ((if (showClose) 6f else 12f) * context.resources.displayMetrics.density).roundToInt()
+            val endPadPx = ((if (showClose) (if (isPhoneDualCompactStyle) 4f else 6f) else (if (isPhoneDualCompactStyle) 9f else 12f)) * context.resources.displayMetrics.density).roundToInt()
             val inner = holder.cardView?.getChildAt(0)
             inner?.setPaddingRelative(inner.paddingStart, inner.paddingTop, endPadPx, inner.paddingBottom)
         }

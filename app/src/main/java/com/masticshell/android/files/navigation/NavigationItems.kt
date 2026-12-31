@@ -83,6 +83,8 @@ private val storageItems: List<NavigationItem>
 internal class HomeDestinationItem : NavigationItem() {
     override val id: Long = -1001L
 
+    override val openInOtherPaneDestination: ExplorerDestination = ExplorerDestination.HOME
+
     @DrawableRes
     override val iconRes: Int = R.drawable.ic_home_24dp
 
@@ -128,6 +130,8 @@ private class FavoritesDestinationItem : NavigationItem() {
 
     override val desktopSection: DesktopSidebarSection = DesktopSidebarSection.TOP
 
+    override val openInOtherPaneDestination: ExplorerDestination = ExplorerDestination.FAVORITES
+
     @DrawableRes
     override val iconRes: Int = R.drawable.ic_star_white_24dp
 
@@ -144,6 +148,8 @@ private class FavoritesDestinationItem : NavigationItem() {
 
 private class TrashDestinationItem : NavigationItem() {
     override val id: Long = -1003L
+
+    override val openInOtherPaneDestination: ExplorerDestination = ExplorerDestination.TRASH
 
     @DrawableRes
     override val iconRes: Int = R.drawable.ic_trash_white_24dp
@@ -221,6 +227,8 @@ private class PathStorageItem(
     override fun getSubtitle(context: Context): String? =
         storage.linuxPath?.let { getStorageSubtitle(it, context) }
 
+    override val hasEditAction: Boolean = true
+
     override fun onLongClick(listener: Listener): Boolean {
         listener.launchIntent(storage.createEditIntent())
         return true
@@ -251,6 +259,8 @@ private class IntentStorageItem(
         listener.launchIntent(storage.createIntent()!!)
         listener.closeNavigationDrawer()
     }
+
+    override val hasEditAction: Boolean = true
 
     override fun onLongClick(listener: Listener): Boolean {
         listener.launchIntent(storage.createEditIntent())
@@ -293,6 +303,8 @@ private class StorageVolumeItem(
 
     override fun getSubtitle(context: Context): String? =
         getStorageSubtitle(storageVolume.pathCompat, context)
+
+    override val hasEditAction: Boolean = true
 
     override fun onLongClick(listener: Listener): Boolean {
         listener.onRemovableVolumeLongClick(storageVolume)
@@ -368,6 +380,8 @@ private class StandardDirectoryItem(
         get() = standardDirectory.iconRes
 
     override fun getTitle(context: Context): String = standardDirectory.getTitle(context)
+
+    override val hasEditAction: Boolean = true
 
     override fun onLongClick(listener: Listener): Boolean {
         listener.launchIntent(StandardDirectoryListActivity::class.createIntent())
@@ -499,6 +513,8 @@ private class BookmarkDirectoryItem(
     override val iconRes: Int = R.drawable.ic_menu_bookmark_24dp
 
     override fun getTitle(context: Context): String = bookmarkDirectory.name
+
+    override val hasEditAction: Boolean = true
 
     override fun onLongClick(listener: Listener): Boolean {
         listener.launchIntent(

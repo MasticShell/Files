@@ -819,4 +819,100 @@ class DesktopInteractionLogicTest {
         assertEquals(0, extremeOverflow.tabsMaxMeasureWidthPx)
         assertEquals(0, extremeOverflow.addButtonStartPx)
     }
+
+    @Test
+    fun narrowDualPaneColumnsGridSpansAndToolbarModesProtect204dpPanes() {
+        // Under 320dp (e.g. 204dp tablet dual-pane with sidebar open): hide Size so filename stays >= 110dp
+        val ultraNarrow = DesktopInteractionLogic.computeColumnVisibility(204)
+        assertFalse(ultraNarrow.showSize)
+        assertFalse(ultraNarrow.showModified)
+        assertFalse(ultraNarrow.showType)
+
+        // At 320dp: Size returns
+        assertTrue(DesktopInteractionLogic.computeColumnVisibility(320).showSize)
+
+        // Adaptive desktop grid spans down to 1/2 columns on narrow dual panes
+        assertEquals(1, DesktopInteractionLogic.computeDesktopGridSpanCount(204))
+        assertEquals(2, DesktopInteractionLogic.computeDesktopGridSpanCount(340))
+        assertEquals(3, DesktopInteractionLogic.computeDesktopGridSpanCount(467))
+
+        // Phone / sw600dp side-by-side portrait dual-pane (~270dp/pane) MUST use 1 spacious column
+        // instead of squashing 2-3 mobile grid tiles (which each need >=150dp for icon+name+menu)
+        assertEquals(1, DesktopInteractionLogic.computePhoneGridSpanCount(270))
+        assertEquals(2, DesktopInteractionLogic.computePhoneGridSpanCount(360))
+        assertEquals(2, DesktopInteractionLogic.computePhoneGridSpanCount(412))
+        assertEquals(3, DesktopInteractionLogic.computePhoneGridSpanCount(540))
+
+        // Progressive desktop toolbar modes
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.ULTRA_COMPACT,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 204, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.COMPACT,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 320, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+        // 410dp landscape dual-pane MUST stay COMPACT whether sidebar is open or closed so breadcrumb never crushes
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.COMPACT,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 410, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.COMPACT,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 459, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.STANDARD,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 460, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+        assertEquals(
+            DesktopInteractionLogic.DesktopToolbarMode.FULL,
+            DesktopInteractionLogic.computeDesktopToolbarMode(
+                paneWidthDp = 620, isSidebarOpen = true, hasActiveTransfers = false
+            )
+        )
+    }
+
+    @Test
+    fun dualPaneShortcutGatingEnforcesPickModeEditTextAndDualPaneState() {
+        val singleCtx = ShortcutContext(
+            destination = ExplorerDestination.DIRECTORY,
+            selectedCount = 1,
+            isDualPaneEnabled = false
+        )
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.TOGGLE_DUAL_PANE, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWITCH_ACTIVE_PANE, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.COPY_TO_OTHER_PANE, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.MOVE_TO_OTHER_PANE, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWAP_PANES, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.MIRROR_PANE, singleCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.COMPARE_PANES, singleCtx))
+
+        val pickCtx = singleCtx.copy(isPickMode = true)
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.TOGGLE_DUAL_PANE, pickCtx))
+
+        val dualCtx = singleCtx.copy(isDualPaneEnabled = true)
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWITCH_ACTIVE_PANE, dualCtx))
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.COPY_TO_OTHER_PANE, dualCtx))
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.MOVE_TO_OTHER_PANE, dualCtx))
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWAP_PANES, dualCtx))
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.MIRROR_PANE, dualCtx))
+        assertTrue(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.COMPARE_PANES, dualCtx))
+
+        // EditText focus blocks all dual-pane shortcuts
+        val dualEditCtx = dualCtx.copy(isTextFieldFocused = true)
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.TOGGLE_DUAL_PANE, dualEditCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWITCH_ACTIVE_PANE, dualEditCtx))
+        assertFalse(DesktopInteractionLogic.isShortcutAllowed(ExplorerShortcutAction.SWAP_PANES, dualEditCtx))
+    }
 }

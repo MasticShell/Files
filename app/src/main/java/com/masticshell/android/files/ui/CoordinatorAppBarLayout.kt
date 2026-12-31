@@ -34,8 +34,10 @@ class CoordinatorAppBarLayout : FitsSystemWindowsAppBarLayout {
     ) : super(context, attrs, defStyleAttr)
 
     init {
+        val host = context.activity as? com.masticshell.android.files.filelist.DualPaneHost
+        val isDualActive = host?.dualPaneViewModel?.isDualPaneEnabled == true
         val defaultBackgroundColor = (background as? MaterialShapeDrawable)?.fillColor?.defaultColor
-        if (defaultBackgroundColor != null) {
+        if (!isDualActive && defaultBackgroundColor != null) {
             val window = context.activity!!.window
             val statusBarColor = window.statusBarColor
             if (defaultBackgroundColor == statusBarColor

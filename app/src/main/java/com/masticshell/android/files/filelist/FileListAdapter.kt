@@ -10,6 +10,7 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.SystemClock
 import android.text.TextUtils
@@ -57,11 +58,13 @@ import com.masticshell.android.files.ui.AnimatedListAdapter
 import com.masticshell.android.files.ui.CheckableForegroundLinearLayout
 import com.masticshell.android.files.ui.CheckableItemBackground
 import com.masticshell.android.files.util.getColorByAttr
+import com.masticshell.android.files.util.isLightTheme
 import com.masticshell.android.files.util.isMaterial3Theme
 import com.masticshell.android.files.util.layoutInflater
 import com.masticshell.android.files.util.valueCompat
 import java.util.Locale
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 class FileListAdapter(
     private val listener: Listener
@@ -92,6 +95,24 @@ class FileListAdapter(
                 if (list.isNotEmpty()) {
                     super.replace(list, true)
                 }
+            }
+        }
+
+    var isCompactDualPaneMobile: Boolean = false
+        set(value) {
+            if (field != value) {
+                field = value
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
+            }
+        }
+
+    var desktopPaneWidthDp: Int = 400
+        set(value) {
+            val prevCompactDot = field in 1 until 200
+            val nextCompactDot = value in 1 until 200
+            field = value
+            if (prevCompactDot != nextCompactDot && compareStatusByUri.isNotEmpty()) {
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATE_CHANGED)
             }
         }
 
@@ -170,10 +191,32 @@ class FileListAdapter(
 
     private var dragHoveredPath: Path? = null
 
+    private var compareStatusByUri: Map<String, DualPaneCompareEngine.CompareStatus> = emptyMap()
+    private var compareColors: DesktopChromeColors? = null
+
     private var highlightPath: Path? = null
     private var highlightStartElapsedMs: Long = 0L
 
     fun findFilePosition(path: Path): Int = filePositionMap[path] ?: -1
+
+    fun currentDragHoveredPath(): Path? = dragHoveredPath
+
+    fun setExternalDragHoveredPath(path: Path?) {
+        setDragHoveredPath(path)
+    }
+
+    fun updateCompareStatuses(next: Map<String, DualPaneCompareEngine.CompareStatus>) {
+        if (compareStatusByUri == next) return
+        val prev = compareStatusByUri
+        compareStatusByUri = next
+        if (list.isEmpty()) return
+        for (i in list.indices) {
+            val key = list[i].path.toUri().toString()
+            if (prev[key] != next[key]) {
+                notifyItemChanged(i, PAYLOAD_STATE_CHANGED)
+            }
+        }
+    }
 
     fun resetMouseClickTracking() {
         lastMouseClickKey = null
@@ -507,12 +550,20 @@ class FileListAdapter(
                                     }
                                     val payload = DesktopDragPayload(
                                         files = dragFiles,
-                                        sourceDestination = listener.currentDragSourceDestination()
+                                        sourceDestination = listener.currentDragSourceDestination(),
+                                        sourcePaneId = listener.currentPaneId(),
+                                        isTouchDrag = false
                                     )
                                     val clip = DesktopChromeController.createLightweightDragClipData(dragFiles)
-                                    val shadow = DesktopChromeController.createDragShadow(itemLayout.context, dragFiles)
-                                    ViewCompat.startDragAndDrop(itemLayout, clip, shadow, payload, 0)
-                                    return@setOnTouchListener true
+                                    val shadow = DesktopChromeController.createDragShadow(
+                                        itemLayout.context,
+                                        dragFiles,
+                                        isTouchDrag = false
+                                    )
+                                    val started = ViewCompat.startDragAndDrop(
+                                        itemLayout, clip, shadow, payload, 0
+                                    )
+                                    return@setOnTouchListener started
                                 }
                             }
                         }
@@ -607,14 +658,34 @@ class FileListAdapter(
                 handleItemClick(v.context, file, up)
             }
 
-            itemLayout.setOnLongClickListener {
+            itemLayout.setOnLongClickListener { view ->
                 val pos = bindingAdapterPosition
                 if (pos == RecyclerView.NO_POSITION) return@setOnLongClickListener false
                 val file = getItem(pos)
-                if (selectedFiles.isEmpty()) {
-                    selectFile(file)
+                if (listener.isDualPaneEnabledForMenu() &&
+                    pickOptions == null &&
+                    listener.isDragAndDropAllowed() &&
+                    file in selectedFiles
+                ) {
+                    val dragFiles = selectedFiles.toList()
+                    val payload = DesktopDragPayload(
+                        files = dragFiles,
+                        sourceDestination = listener.currentDragSourceDestination(),
+                        sourcePaneId = listener.currentPaneId(),
+                        isTouchDrag = true
+                    )
+                    val clip = DesktopChromeController.createLightweightDragClipData(dragFiles)
+                    val shadow = DesktopChromeController.createDragShadow(
+                        view.context,
+                        dragFiles,
+                        isTouchDrag = true
+                    )
+                    val started = ViewCompat.startDragAndDrop(view, clip, shadow, payload, 0)
+                    if (!started) {
+                        selectFile(file)
+                    }
                 } else {
-                    listener.openFile(file)
+                    selectFile(file)
                 }
                 true
             }
@@ -637,37 +708,6 @@ class FileListAdapter(
                     handleItemClick(v.context, file, up)
                 } else {
                     selectFile(file)
-                }
-            }
-
-            itemLayout.setOnDragListener { _, event ->
-                val payload = event.localState as? DesktopDragPayload ?: return@setOnDragListener false
-                if (event.action == DragEvent.ACTION_DRAG_ENDED) {
-                    setDragHoveredPath(null)
-                    return@setOnDragListener true
-                }
-                val pos = bindingAdapterPosition
-                if (pos == RecyclerView.NO_POSITION) return@setOnDragListener false
-                val target = getItem(pos)
-                if (!target.attributes.isDirectory) return@setOnDragListener false
-                when (event.action) {
-                    DragEvent.ACTION_DRAG_STARTED -> true
-                    DragEvent.ACTION_DRAG_ENTERED -> {
-                        if (listener.canAcceptDropOnDirectory(payload.files, target.path)) {
-                            setDragHoveredPath(target.path)
-                        }
-                        true
-                    }
-                    DragEvent.ACTION_DRAG_EXITED -> {
-                        if (dragHoveredPath == target.path) setDragHoveredPath(null)
-                        true
-                    }
-                    DragEvent.ACTION_DROP -> {
-                        setDragHoveredPath(null)
-                        listener.onDropFilesOnDirectory(payload.files, target.path)
-                        true
-                    }
-                    else -> true
                 }
             }
         }
@@ -764,10 +804,20 @@ class FileListAdapter(
         }
         menu.findItem(R.id.action_open_in_new_tab)?.isVisible =
             !hasPickOptions && showOpenInNewTab && isDirectory
+        menu.findItem(R.id.action_open_in_other_pane)?.apply {
+            isVisible = !hasPickOptions && isDirectory
+            setTitle(
+                if (listener.isDualPaneEnabledForMenu()) R.string.dual_pane_open_in_other
+                else R.string.dual_pane_open_in_dual
+            )
+        }
         menu.findItem(R.id.action_open_location)?.isVisible =
             !hasPickOptions && showOpenLocation && path.parent != null
         val checked = file in selectedFiles
         holder.itemLayout.isChecked = checked
+
+        // Compare status badge & WCAG-safe subtle de-emphasis for IDENTICAL items (never overwrites CheckableItemBackground)
+        bindCompareStatus(holder, path)
 
         // Sync drag-over drop highlight cleanly from adapter state
         val isDragHovered = dragHoveredPath == path
@@ -780,6 +830,58 @@ class FileListAdapter(
             }
         }
 
+        // Compact 54dp phone dual-pane list rows (matching mockup density so 5-6 items fit per pane)
+        if (holder.internalType == InternalViewType.LIST_MOBILE &&
+            holder.boundCompactMobile != isCompactDualPaneMobile
+        ) {
+            holder.boundCompactMobile = isCompactDualPaneMobile
+            val ctx = holder.itemLayout.context
+            val d = ctx.resources.displayMetrics.density
+            val targetH = if (isCompactDualPaneMobile) {
+                (54f * d).roundToInt()
+            } else {
+                ctx.resources.getDimensionPixelSize(R.dimen.two_line_list_item_height)
+            }
+            val lp = holder.itemLayout.layoutParams
+            if (lp != null && lp.height != targetH) {
+                lp.height = targetH
+                holder.itemLayout.layoutParams = lp
+            }
+            val iconW = if (isCompactDualPaneMobile) (44f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_size)
+            val iconH = if (isCompactDualPaneMobile) (48f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_size)
+            val iconLp = holder.iconLayout.layoutParams as? ViewGroup.MarginLayoutParams
+            if (iconLp != null) {
+                iconLp.width = iconW
+                iconLp.height = iconH
+                iconLp.marginStart = if (isCompactDualPaneMobile) (6f * d).roundToInt()
+                else ctx.resources.getDimensionPixelSize(R.dimen.screen_edge_margin_minus_4dp)
+                iconLp.marginEnd = if (isCompactDualPaneMobile) (6f * d).roundToInt()
+                else ctx.resources.getDimensionPixelSize(R.dimen.content_start_from_screen_edge_margin_minus_44dp)
+                holder.iconLayout.layoutParams = iconLp
+            }
+            val iconPadH = if (isCompactDualPaneMobile) (8f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_large_icon_padding)
+            val iconPadV = if (isCompactDualPaneMobile) (10f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_large_icon_padding)
+            holder.iconLayout.setPadding(iconPadH, iconPadV, iconPadH, iconPadV)
+            holder.nameText.textSize = if (isCompactDualPaneMobile) 13.5f else 16f
+            holder.descriptionText?.textSize = if (isCompactDualPaneMobile) 11.5f else 14f
+            val menuW = if (isCompactDualPaneMobile) (44f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_size)
+            val menuH = if (isCompactDualPaneMobile) (48f * d).roundToInt()
+            else ctx.resources.getDimensionPixelSize(R.dimen.touch_target_size)
+            val menuLp = holder.menuButton.layoutParams as? ViewGroup.MarginLayoutParams
+            if (menuLp != null) {
+                menuLp.width = menuW
+                menuLp.height = menuH
+                menuLp.marginEnd = if (isCompactDualPaneMobile) (2f * d).roundToInt()
+                else ctx.resources.getDimensionPixelSize(R.dimen.screen_edge_margin_minus_12dp_at_least_8dp)
+                holder.menuButton.layoutParams = menuLp
+            }
+        }
+
         // Progressive desktop columns visibility
         holder.sizeText?.isVisible = desktopColumns.showSize
         holder.modifiedText?.isVisible = desktopColumns.showModified
@@ -788,8 +890,12 @@ class FileListAdapter(
         holder.nameText.apply {
             if (isSingleLineCompat) {
                 val nameEllipsize = nameEllipsize
+                val isMarquee = nameEllipsize == TextUtils.TruncateAt.MARQUEE
                 ellipsize = nameEllipsize
-                isSelected = nameEllipsize == TextUtils.TruncateAt.MARQUEE
+                isHorizontalFadingEdgeEnabled = isMarquee
+                // Only animate marquee on active/selected/focused/hovered rows so idle filenames
+                // stay anchored cleanly at their beginning without clipping the prefix off-screen.
+                isSelected = isMarquee && (checked || holder.itemLayout.isFocused || holder.itemLayout.isHovered)
             }
         }
         bindHighlightOverlay(holder, path)
@@ -822,6 +928,19 @@ class FileListAdapter(
             setImageDrawable(null)
             val shouldLoadThumbnail = supportsThumbnail && !shouldLoadThumbnailIcon
             isVisible = shouldLoadThumbnail
+            if (shouldLoadThumbnail && file.mimeType.isPdf && !context.isLightTheme) {
+                val borderPx = (1f * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+                setPadding(borderPx, borderPx, borderPx, borderPx)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 6f * context.resources.displayMetrics.density
+                    setColor(Color.TRANSPARENT)
+                    setStroke(borderPx, context.getColorByAttr(com.google.android.material.R.attr.colorOutlineVariant))
+                }
+            } else {
+                setPadding(0, 0, 0, 0)
+                background = null
+            }
             if (shouldLoadThumbnail) {
                 load(path to attributes) {
                     listener { _, _ ->
@@ -907,6 +1026,10 @@ class FileListAdapter(
                 }
                 R.id.action_open_in_new_tab -> {
                     listener.openInNewTab(currentFile)
+                    true
+                }
+                R.id.action_open_in_other_pane -> {
+                    listener.openInOtherPane(currentFile)
                     true
                 }
                 R.id.action_open_location -> {
@@ -1070,7 +1193,7 @@ class FileListAdapter(
         get() = Settings.FILE_LIST_ANIMATION.valueCompat
 
     companion object {
-        private val PAYLOAD_STATE_CHANGED = Any()
+        internal val PAYLOAD_STATE_CHANGED = Any()
         private val PAYLOAD_HIGHLIGHT = Any()
         private const val HIGHLIGHT_HOLD_MS = 1000L
         private const val HIGHLIGHT_FADE_MS = 2000L
@@ -1107,6 +1230,170 @@ class FileListAdapter(
         }
     }
 
+    private fun bindCompareStatus(holder: ViewHolder, path: Path) {
+        val badge = holder.compareBadgeText
+        val status = if (compareStatusByUri.isEmpty()) {
+            null
+        } else {
+            compareStatusByUri[path.toUri().toString()]
+        }
+        if (status == null) {
+            badge.isVisible = false
+            holder.iconLayout.alpha = 1f
+            holder.nameText.alpha = 1f
+            return
+        }
+        val ctx = holder.itemLayout.context
+        val colors = compareColors ?: DesktopChromeColors.resolve(ctx).also { compareColors = it }
+        val d = ctx.resources.displayMetrics.density
+        val isChecked = holder.itemLayout.isChecked
+        // On desktop dual panes: full badges >= 320dp, crisp short badges 200..319dp,
+        // and vivid distinct dots strictly < 200dp (never silent brown-on-brown dots!).
+        val isDesktopRow = holder.internalType == InternalViewType.LIST_DESKTOP
+        val compactDot = isDesktopRow && desktopPaneWidthDp in 1 until 200
+        val useShortLabel = isDesktopRow && !desktopColumns.showSize && !compactDot
+        when (status) {
+            DualPaneCompareEngine.CompareStatus.UNIQUE -> {
+                applyCompareBadge(
+                    badge = badge,
+                    labelRes = if (useShortLabel) R.string.dual_pane_compare_badge_unique_short
+                    else R.string.dual_pane_compare_badge_unique,
+                    fullLabelRes = R.string.dual_pane_compare_badge_unique,
+                    bgColor = colors.compareUniqueBg,
+                    fgColor = colors.compareUniqueFg,
+                    ringColor = colors.cardSurface,
+                    density = d,
+                    compactDot = compactDot,
+                    isRowChecked = isChecked
+                )
+                holder.iconLayout.alpha = 1f
+                holder.nameText.alpha = 1f
+            }
+            DualPaneCompareEngine.CompareStatus.NEWER -> {
+                applyCompareBadge(
+                    badge = badge,
+                    labelRes = if (useShortLabel) R.string.dual_pane_compare_badge_newer_short
+                    else R.string.dual_pane_compare_badge_newer,
+                    fullLabelRes = R.string.dual_pane_compare_badge_newer,
+                    bgColor = colors.compareNewerBg,
+                    fgColor = colors.compareNewerFg,
+                    ringColor = colors.cardSurface,
+                    density = d,
+                    compactDot = compactDot,
+                    isRowChecked = isChecked
+                )
+                holder.iconLayout.alpha = 1f
+                holder.nameText.alpha = 1f
+            }
+            DualPaneCompareEngine.CompareStatus.OLDER -> {
+                applyCompareBadge(
+                    badge = badge,
+                    labelRes = if (useShortLabel) R.string.dual_pane_compare_badge_older_short
+                    else R.string.dual_pane_compare_badge_older,
+                    fullLabelRes = R.string.dual_pane_compare_badge_older,
+                    bgColor = colors.compareOlderBg,
+                    fgColor = colors.compareOlderFg,
+                    ringColor = colors.cardSurface,
+                    density = d,
+                    compactDot = compactDot,
+                    isRowChecked = isChecked
+                )
+                holder.iconLayout.alpha = 0.88f
+                holder.nameText.alpha = 0.88f
+            }
+            DualPaneCompareEngine.CompareStatus.DIFFERENT_SIZE -> {
+                applyCompareBadge(
+                    badge = badge,
+                    labelRes = if (useShortLabel) R.string.dual_pane_compare_badge_diff_size_short
+                    else R.string.dual_pane_compare_badge_diff_size,
+                    fullLabelRes = R.string.dual_pane_compare_badge_diff_size,
+                    bgColor = colors.compareDiffSizeBg,
+                    fgColor = colors.compareDiffSizeFg,
+                    ringColor = colors.cardSurface,
+                    density = d,
+                    compactDot = compactDot,
+                    isRowChecked = isChecked
+                )
+                holder.iconLayout.alpha = 1f
+                holder.nameText.alpha = 1f
+            }
+            DualPaneCompareEngine.CompareStatus.TYPE_MISMATCH -> {
+                applyCompareBadge(
+                    badge = badge,
+                    labelRes = if (useShortLabel) R.string.dual_pane_compare_badge_mismatch_short
+                    else R.string.dual_pane_compare_badge_mismatch,
+                    fullLabelRes = R.string.dual_pane_compare_badge_mismatch,
+                    bgColor = colors.compareMismatchBg,
+                    fgColor = colors.compareMismatchFg,
+                    ringColor = colors.cardSurface,
+                    density = d,
+                    compactDot = compactDot,
+                    isRowChecked = isChecked
+                )
+                holder.iconLayout.alpha = 1f
+                holder.nameText.alpha = 1f
+            }
+            DualPaneCompareEngine.CompareStatus.IDENTICAL -> {
+                badge.isVisible = false
+                holder.iconLayout.alpha = 0.72f
+                holder.nameText.alpha = 0.78f
+            }
+        }
+    }
+
+    private fun applyCompareBadge(
+        badge: TextView,
+        labelRes: Int,
+        fullLabelRes: Int,
+        bgColor: Int,
+        fgColor: Int,
+        ringColor: Int,
+        density: Float,
+        compactDot: Boolean,
+        isRowChecked: Boolean
+    ) {
+        val label = badge.context.getString(labelRes)
+        badge.contentDescription = badge.context.getString(fullLabelRes)
+        val lp = badge.layoutParams
+        val strokePx = (1f * density).roundToInt().coerceAtLeast(1)
+        if (compactDot) {
+            val dotPx = (10f * density).roundToInt()
+            badge.text = ""
+            badge.setPaddingRelative(0, 0, 0, 0)
+            if (lp != null && (lp.width != dotPx || lp.height != dotPx)) {
+                lp.width = dotPx
+                lp.height = dotPx
+                badge.layoutParams = lp
+            }
+            badge.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(fgColor)
+                setStroke(strokePx, ringColor)
+            }
+        } else {
+            badge.text = label
+            badge.setTextColor(fgColor)
+            val padH = (6.5f * density).roundToInt()
+            val padV = (1.5f * density).roundToInt()
+            badge.setPaddingRelative(padH, padV, padH, padV)
+            if (lp != null && (lp.width != ViewGroup.LayoutParams.WRAP_CONTENT ||
+                    lp.height != ViewGroup.LayoutParams.WRAP_CONTENT)
+            ) {
+                lp.width = ViewGroup.LayoutParams.WRAP_CONTENT
+                lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+                badge.layoutParams = lp
+            }
+            val borderAlpha = if (isRowChecked) 165 else 75
+            badge.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 10f * density
+                setColor(bgColor)
+                setStroke(strokePx, androidx.core.graphics.ColorUtils.setAlphaComponent(fgColor, borderAlpha))
+            }
+        }
+        badge.isVisible = true
+    }
+
     class ViewHolder private constructor(
         root: View,
         internal val internalType: InternalViewType,
@@ -1120,6 +1407,7 @@ class FileListAdapter(
         val appIconBadgeImage: ImageView,
         val badgeImage: ImageView,
         val favoriteBadge: ImageView,
+        val compareBadgeText: TextView,
         val nameText: TextView,
         val descriptionText: TextView?,
         val sizeText: TextView?,
@@ -1140,6 +1428,7 @@ class FileListAdapter(
             binding.appIconBadgeImage,
             binding.badgeImage,
             binding.favoriteBadge,
+            binding.compareBadgeText,
             binding.nameText,
             binding.descriptionText,
             null,
@@ -1161,6 +1450,7 @@ class FileListAdapter(
             binding.appIconBadgeImage,
             binding.badgeImage,
             binding.favoriteBadge,
+            binding.compareBadgeText,
             binding.nameText,
             null,
             null,
@@ -1182,6 +1472,7 @@ class FileListAdapter(
             binding.appIconBadgeImage,
             binding.badgeImage,
             binding.favoriteBadge,
+            binding.compareBadgeText,
             binding.nameText,
             null,
             binding.sizeText,
@@ -1203,6 +1494,7 @@ class FileListAdapter(
             binding.appIconBadgeImage,
             binding.badgeImage,
             binding.favoriteBadge,
+            binding.compareBadgeText,
             binding.nameText,
             null,
             null,
@@ -1217,6 +1509,7 @@ class FileListAdapter(
         var highlightLayoutListener: View.OnLayoutChangeListener? = null
         internal var pendingPointerUp: PointerUpSnapshot? = null
         var wasDragHovered: Boolean = false
+        var boundCompactMobile: Boolean? = null
 
         fun clearHighlight() {
             highlightAnimator?.removeAllListeners()
@@ -1238,7 +1531,11 @@ class FileListAdapter(
         fun openFileWith(file: FileItem)
         fun toggleFavorite(file: FileItem) {}
         fun openInNewTab(file: FileItem) {}
+        fun openInOtherPane(file: FileItem) {}
         fun openFileLocation(file: FileItem) {}
+        fun isDualPaneEnabledForMenu(): Boolean = false
+        fun currentPaneId(): DualPaneLogic.PaneId = DualPaneLogic.PaneId.PRIMARY
+        fun onSpringLoadedFolderHoverOpen(file: FileItem) {}
         fun cutFile(file: FileItem)
         fun copyFile(file: FileItem)
         fun confirmDeleteFile(file: FileItem)
